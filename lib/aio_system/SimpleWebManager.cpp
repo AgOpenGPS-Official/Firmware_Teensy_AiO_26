@@ -2192,7 +2192,15 @@ void FLASHMEM SimpleWebManager::handleVWASStatus(EthernetClient& client) {
         doc["bridgeSource"] = HeadingBridge::sourceName(bs.source);
         doc["bridgeSigmaDeg"] = bs.sigmaDeg;
         doc["bridgeAttAgeMs"] = bs.attitudeAgeMs;
-        doc["bridgeMountOffsetDeg"] = bs.mountOffsetMeasuredDeg;
+        // B11.30 (2026-11-10, Betreiber): der gemessene Wert hat die Konvention
+        // "Azimut - Fahrtrichtung" und ist das NEGATIVE des Werts, den AgOpenGPS
+        // erwartet (body = received + offset). Bis heute lieferte das JSON nur den
+        // Rohwert; die UI zeigte ihn als "measured", der Betreiber tippte ihn
+        // ab -> Vorzeichen falsch -> AOG drehte die Fahrtrichtung um 180 Grad
+        // ("-92 eingetragen, Traktor faehrt rueckwaerts, +88 stimmt").
+        // Deshalb: beide Zahlen, klar benannt. AOG-Wert = -Rohwert.
+        doc["bridgeMountOffsetDeg"]    = bs.mountOffsetMeasuredDeg;
+        doc["bridgeMountOffsetAogDeg"] = -bs.mountOffsetMeasuredDeg;
         doc["bridgeMountSamples"] = bs.mountOffsetSamples;
         // The one number that AgOpenGPS and this firmware must both use, with AOG's
         // sign convention (body = received + value): the value actually used, and

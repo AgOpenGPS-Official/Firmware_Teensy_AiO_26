@@ -134,7 +134,7 @@ const char VWAS_CONFIG_PAGE[] PROGMEM = R"rawliteral(
         <div class="field"><label>Dual heading offset (&deg;)</label>
           <input type="number" step="0.1" id="headingOffsetDeg">
         </div>
-        <div class="meas" id="measMountOffset">measured: -</div>
+        <div class="meas" id="measMountOffset">AgOpenGPS value: -</div>
         <div class="xmlval" id="xml_headingOffsetDeg" onclick="applyXml('headingOffsetDeg')"></div>
       </div>
     </div>
@@ -354,10 +354,21 @@ function pollStatus() {
     t += 'Direction: ' + (s.bridgeReverse ? 'reverse' : 'forward');
     document.getElementById('liveStatus').innerText = t;
     // Measurements next to the input fields (free while we are here)
+    // B11.30 (2026-11-10, Betreiber): hier MUSS der AgOpenGPS-Wert stehen, nicht der
+    // Rohwert der Messung. Die Messung liefert "Azimut - Fahrtrichtung"; AOG rechnet
+    // "body = received + offset", also mit dem NEGATIVEN davon. Wird der Rohwert
+    // abgetippt, faehrt der Traktor rueckwaerts (Betreiber-Beobachtung: -92
+    // eingetragen -> rueckwaerts, +88 richtig).
     var mo = document.getElementById('measMountOffset');
-    if (mo) mo.innerText = (s.bridgeMountSamples > 0)
-      ? 'measured: ' + s.bridgeMountOffsetDeg.toFixed(2) + '\u00b0  (n=' + s.bridgeMountSamples + ')'
-      : 'measured: no sample yet';
+    if (mo) {
+      // Defensiv: kommt das neue Feld nicht (aeltere Firmware), aus dem Rohwert bilden.
+      var aogMo = (s.bridgeMountOffsetAogDeg !== undefined && s.bridgeMountOffsetAogDeg !== null)
+        ? s.bridgeMountOffsetAogDeg : -s.bridgeMountOffsetDeg;
+      mo.innerText = (s.bridgeMountSamples > 0)
+        ? 'AgOpenGPS value: ' + aogMo.toFixed(2) + '\u00b0  (n=' + s.bridgeMountSamples +
+          ', raw ' + s.bridgeMountOffsetDeg.toFixed(2) + '\u00b0)'
+        : 'AgOpenGPS value: no sample yet';
+    }
     var mb = document.getElementById('measBaseline');
     if (mb) mb.innerText = (s.bridgeBaselineM > 0.01)
       ? 'measured: ' + s.bridgeBaselineM.toFixed(3) + ' m' +
