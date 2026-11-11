@@ -3160,6 +3160,23 @@ void HeadingBridge::update(float dtS, float wheelAngleDeg, float speedMps) {
         if (attQ != 1) {
             if (fabsf(resid) > snapDeg) {
                 step = resid;
+                // ---- V1 (2026-11-10, B11.32): Snap auf die PHYSIK begrenzen ----------
+                // Bis heute setzte `step = resid;` den GESAMTEN Residual in EINEM Frame.
+                // Gemessen an den 11-09-Logs: 12 Grad Residual bei 1,7 m/s sind 120 Grad/s,
+                // physikalisch unmoeglich (die Maschine kann dort ~11 Grad/s). Das war die
+                // Quelle der 3...5-Grad/Frames-Spitzen, die der Betreiber in AOG sieht.
+                // Eine ECHTE Wendung bleibt unberuehrt: ihr Residual liegt INNERHALB des
+                // physikalischen Bandes, der Deckel greift dort nicht (im Sim belegt:
+                // Rate p99 29,0 -> 24,0, max 86 -> 53, Treue leicht besser, Kurven gleich).
+                // Sicherheitsnetz gegen Haengen: die PERSISTENCE weiter unten laesst einen
+                // Rest, der outSnapValveMs lang in DIESELBE Richtung zeigt, als Rampe durch.
+                {
+                    const float cap = kinematicRateBoundDegS() * ((dtS > 0.0f) ? dtS : 0.01f);
+                    if ((cap > 0.0f) && (fabsf(step) > cap)) {
+                        step = (step > 0.0f) ? cap : -cap;
+                        status.outLimClip = 1;
+                    }
+                }
                 status.outSnapSrc = 1;
             }
         } else {
@@ -3193,6 +3210,19 @@ void HeadingBridge::update(float dtS, float wheelAngleDeg, float speedMps) {
             }
             if (confirmed) {
                 step = resid;                 // real change: pass it through
+                // ---- V1 (2026-11-10, B11.32): auch der BESTAETIGTE Snap laeuft nicht
+                // schneller als die Maschine drehen kann. Ohne diese Stelle bliebe der
+                // Weg "zwei Frames bestaetigen ein 12-Grad-Artefakt" offen - und genau
+                // der ist aufgetreten (zwei aufeinanderfolgende Frames mit gleichem
+                // Vorzeichen reichen fuer die Bestaetigung). Gleicher Deckel wie oben,
+                // gleiche Begruendung; die Persistenz unten laesst echte Spruenge durch.
+                {
+                    const float cap = kinematicRateBoundDegS() * ((dtS > 0.0f) ? dtS : 0.01f);
+                    if ((cap > 0.0f) && (fabsf(step) > cap)) {
+                        step = (step > 0.0f) ? cap : -cap;
+                        status.outLimClip = 1;
+                    }
+                }
                 status.outSnapSrc = 1;
             } else {
                 if (big) { step = 0.0f; }     // unconfirmed: HOLD, no jump leaves the module
