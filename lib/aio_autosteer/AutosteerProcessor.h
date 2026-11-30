@@ -8,6 +8,7 @@
 #define AUTOSTEER_PROCESSOR_H
 
 #include <Arduino.h>
+#include "SteerSideBalance.h"
 // External pointers
 class ADProcessor;
 extern ADProcessor adProcessor;
@@ -88,6 +89,11 @@ private:
     uint16_t softAccelDurationMs = 250;     // Duration of soft-acceleration ramp (150-500ms range)
     bool useSineRamp = false;                // Use sine curve (true) or linear ramp (false)
     int16_t lastPwmDrive = 0;                // Previous pwmDrive before ramp and direction inversion
+
+    // Left / right balance from PGN 251 bytes 10 and 11 (SteerSideBalance.h). Kept in RAM only, not
+    // in the EEPROM: AgOpenWeb sends PGN 251 again when it hears the module after a silence (a
+    // restart), and AgOpenGPS sends 0 in both bytes.
+    SteerSideBalance sideBalance;
     
     // Deferred disarm for AOG OSB handshake
     // When valve/motor not ready, we briefly arm so AOG sees the state change,

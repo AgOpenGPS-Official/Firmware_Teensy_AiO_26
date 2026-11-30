@@ -810,12 +810,15 @@ void AutosteerProcessor::handleSteerConfig(uint8_t pgn, const uint8_t* data, siz
     }
     
     // Data array indices (after header/length removal):
-    // Per PGN.md: set0, pulseCount, minSpeed, sett1, ***, ***, ***, ***
+    // Per PGN.md: set0, pulseCount, minSpeed, sett1, ***, sideBalance, sideMinExtra, ***
     // [0] = setting0 byte
     // [1] = pulseCountMax
     // [2] = minSpeed
     // [3] = setting1 byte
-    // [4-7] = reserved/unused
+    // [4] = reserved/unused
+    // [5] = left / right balance, int8 -50..50 (message byte 10; 0 from AgOpenGPS)
+    // [6] = one side's extra Min To Move, int8 -50..50 (message byte 11; 0 from AgOpenGPS)
+    // [7] = reserved/unused
     
     uint8_t sett0 = data[0];
     bool invertWAS = bitRead(sett0, 0);
@@ -829,6 +832,22 @@ void AutosteerProcessor::handleSteerConfig(uint8_t pgn, const uint8_t* data, siz
     uint8_t minSpeed = data[2];       // Fixed: was data[3]
     
     uint8_t sett1 = data[3];              // Fixed: was data[4]
+
+    // Left / right balance (SteerSideBalance.h). A shorter message has neither: both sides alike.
+    const int8_t sideBalanceByte = len > 5 ? (int8_t)data[5] : 0;
+    const int8_t sideMinExtraByte = len > 6 ? (int8_t)data[6] : 0;
+    if (sideBalance.take(sideBalanceByte, sideMinExtraByte)) {
+        const int b = sideBalance.balance, m = sideBalance.minExtra;
+        if (b == 0 && m == 0) {
+            LOG_INFO(EventSource::AUTOSTEER, "Left/right balance: both sides the same");
+        } else {
+            char bal[56] = "", min[40] = "";
+            if (b != 0) snprintf(bal, sizeof(bal), "%s side driven at %d%% above its min PWM", b < 0 ? "left" : "right", 100 - (b < 0 ? -b : b));
+            if (m != 0) snprintf(min, sizeof(min), "%s side's min PWM +%d", m < 0 ? "left" : "right", m < 0 ? -m : m);
+            LOG_INFO(EventSource::AUTOSTEER, "Left/right balance: %s%s%s%s", bal, (b != 0 && m != 0) ? ", " : "", min,
+                     (b != sideBalanceByte || m != sideMinExtraByte) ? " (limited to 50)" : "");
+        }
+    }
     bool isDanfoss = bitRead(sett1, 0);
     bool pressureSensor = bitRead(sett1, 1);
     bool currentSensor = bitRead(sett1, 2);
@@ -1278,12 +1297,18 @@ void AutosteerProcessor::updateMotorControl() {
     if (highPWM > 0) {  // Check if we have valid settings
         // Start with base P value
         int16_t pwmDrive = pValue;
-        
+
+        // Left / right balance (SteerSideBalance.h): the side is where the wheels must go, before
+        // the motor direction; a negative output means the angle must go up, to the right. With
+        // both values 0, sideMinPWM is minPWM and scale() changes nothing.
+        const bool toRight = pValue < 0;
+        const uint8_t sideMinPWM = sideBalance.sideMin(minPWM, highPWM, toRight);
+
         // Add min throttle factor so no delay from motor resistance
         if (pwmDrive < 0) {
-            pwmDrive -= minPWM;
+            pwmDrive -= sideMinPWM;
         } else if (pwmDrive > 0) {
-            pwmDrive += minPWM;
+            pwmDrive += sideMinPWM;
         } else {
             // Dead zone - set pwmDrive to 0
             pwmDrive = 0;
@@ -1295,6 +1320,9 @@ void AutosteerProcessor::updateMotorControl() {
         } else if (pwmDrive < -highPWM) {
             pwmDrive = -highPWM;
         }
+
+        // The side that turns faster gets only its share of the drive above its min PWM
+        pwmDrive = sideBalance.scale(pwmDrive, sideMinPWM, toRight);
 
         // Check for hard acceleration - soften if needed
         // Compare against lastPwmDrive, not motorPWM: motorPWM has the ramp and the
@@ -1370,9 +1398,9 @@ void AutosteerProcessor::updateMotorControl() {
                 int16_t originalPWM = motorPWM;
                 motorPWM = (int16_t)((float)motorPWM * rampValue);
 
-                // Enforce minimum PWM threshold if motor should be moving
-                if (originalPWM != 0 && abs(motorPWM) < minPWM) {
-                    motorPWM = (originalPWM > 0) ? minPWM : -minPWM;
+                // Enforce minimum PWM threshold if motor should be moving (that side's own)
+                if (originalPWM != 0 && abs(motorPWM) < sideMinPWM) {
+                    motorPWM = (originalPWM > 0) ? sideMinPWM : -sideMinPWM;
                 }
 
                 softStartRampValue = rampValue;
