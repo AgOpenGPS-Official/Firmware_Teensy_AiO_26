@@ -8,7 +8,7 @@
 #define VERSION_H
 
 // AiO v26 firmware version
-#define FIRMWARE_VERSION "26.6.2" // Direction change uses the half-length soft-accel ramp, not full soft-start
+#define FIRMWARE_VERSION "26.7.0" // Left / right steering balance from PGN 251 bytes 10 and 11
 
 // Teensy board type for OTA identification
 #define TEENSY_BOARD_TYPE "Teensy41"

@@ -108,8 +108,8 @@ Port = 5126<br>
             <td align=center>minSpeed</td>
             <td align=center>sett1</td>
             <td align=center>***</td>
-            <td align=center>***</td>
-            <td align=center>***</td>
+            <td align=center>sideBalance</td>
+            <td align=center>sideMinExtra</td>
             <td align=center>***</td>
             <td align=center>CRC</td>
         </tr>
@@ -146,6 +146,23 @@ Port = 5126<br>
         </tr>
     </tbody>
 </table>
+
+### Left / right balance (PGN 251 bytes 10 and 11)
+
+Some steering does not answer the same to each side: a single-rod cylinder turns the wheels
+faster one way at the same PWM, and a valve can need more PWM to start moving one way.
+AgOpenWeb sends two signed bytes (int8, -50..50) in PGN 251; AgOpenGPS sends 0 in both, and
+with both at 0 the steering output is the same as without them.
+
+| Byte | Name | Meaning |
+|---|---|---|
+| 10 | sideBalance | +n: the right side is driven at (100 - n) % of its drive above its min PWM; -n: the left side |
+| 11 | sideMinExtra | +n: the right side's min PWM is the setting + n; -n: the left side's |
+
+The side is the way the wheels must go, before Invert Motor. The balance only ever lowers the
+output, and the extra never takes a side's min PWM above the high PWM (Max Limit). The module
+keeps them in RAM, not in the EEPROM: AgOpenWeb sends PGN 251 again when it hears the module
+after a silence. Code: `lib/aio_autosteer/SteerSideBalance.h`.
 
 <br>
 <br>
