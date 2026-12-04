@@ -5,6 +5,7 @@
 // Like most Arduino code, portions of this are based on other open source Arduino code with a compatiable license.
 
 #include "MachineProcessor.h"
+#include "BoardInventory.h"
 #include "HardwareManager.h"
 #include <Arduino.h>
 #include "PGNProcessor.h"
@@ -114,9 +115,15 @@ bool MachineProcessor::initialize() {
     machineState.lastPGN239Time = 0;
     
     // Initialize hardware
-    if (!initializeSectionOutputs()) {
-        LOG_ERROR(EventSource::MACHINE, "Failed to initialize section outputs!");
-        return false;
+    //
+    // Fehlt der PCA9685 auf 0x44 (nicht voll bestueckte Platine), ist das KEIN
+    // Grund, das ganze Modul zu verwerfen: die PGN-Handler werden trotzdem
+    // registriert, damit AgOpenGPS und die Web-UI keine Timeouts sehen.
+    // Ausgegeben wird dann nichts - updateMachineOutputs() steigt vorher aus.
+    sectionOutputsAvailable = initializeSectionOutputs();
+    if (!sectionOutputsAvailable) {
+        LOG_WARNING(EventSource::MACHINE,
+                    "Section outputs NOT available - machine module runs WITHOUT outputs");
     }
     
     // Register PGN handlers
@@ -260,13 +267,27 @@ bool MachineProcessor::initializeSectionOutputs() {
 }
 
 bool MachineProcessor::checkPCA9685() {
+    // Die Bestandsaufnahme (BoardInventory, einmal beim Start) ist die
+    // Wahrheit. Sie hat mit 2 ms Timeout geprobt; hier wuerde sonst der
+    // Teensyduino-Standard von 50 ms pro Adresse anfallen.
+    if (boardInventory.isProbed()) {
+        if (boardInventory.hasSectionDriver()) {
+            LOG_DEBUG(EventSource::MACHINE, "PCA9685 at 0x44 confirmed by board inventory");
+            return true;
+        }
+        LOG_WARNING(EventSource::MACHINE,
+                    "PCA9685 not found at 0x44 (board inventory) - this board has no section outputs");
+        return false;
+    }
+
+    // Fallback, falls die Bestandsaufnahme nicht gelaufen ist
     Wire.beginTransmission(0x44);
     uint8_t error = Wire.endTransmission();
     if (error == 0) {
         LOG_DEBUG(EventSource::MACHINE, "Found PCA9685 at 0x44");
         return true;
     }
-    LOG_ERROR(EventSource::MACHINE, "PCA9685 not found at 0x44!");
+    LOG_WARNING(EventSource::MACHINE, "PCA9685 not found at 0x44!");
     return false;
 }
 
@@ -740,6 +761,13 @@ void MachineProcessor::updateFunctionStates() {
 }
 
 void MachineProcessor::updateMachineOutputs() {
+    // Ohne Section-Treiber gibt es nichts zu schreiben. Wichtig: ein
+    // I2C-Schreibzugriff auf einen nicht bestueckten Chip kostet jedes Mal den
+    // Wire-Timeout - im 100-Hz-Takt waere das ein Bremsklotz.
+    if (!sectionOutputsAvailable) {
+        return;
+    }
+
     // Phase 3: Full machine output control
     
     // Check EEPROM for Danfoss configuration (the golden source)
@@ -801,16 +829,28 @@ void MachineProcessor::updateMachineOutputs() {
 
 // Helper methods for clarity
 void MachineProcessor::setPinHigh(uint8_t pin) {
+    // Ohne Section-Treiber kein I2C-Schreibzugriff - siehe updateMachineOutputs()
+    if (!sectionOutputsAvailable) {
+        return;
+    }
     // For PCA9685: HIGH = no PWM, full ON
     getSectionOutputs().setPWM(pin, 4096, 0);
 }
 
 void MachineProcessor::setPinLow(uint8_t pin) {
+    // Ohne Section-Treiber kein I2C-Schreibzugriff
+    if (!sectionOutputsAvailable) {
+        return;
+    }
     // For PCA9685: LOW = no PWM, full OFF
     getSectionOutputs().setPWM(pin, 0, 4096);
 }
 
 void MachineProcessor::setPinPWM(uint8_t pin, uint16_t pwmValue) {
+    // Ohne Section-Treiber kein I2C-Schreibzugriff
+    if (!sectionOutputsAvailable) {
+        return;
+    }
     // For PCA9685: Set PWM value (0-4095)
     // pwmValue should be 0-4095 (12-bit resolution)
     // Use standard PWM mode: ON at 0, OFF at pwmValue
@@ -891,6 +931,13 @@ void MachineProcessor::loadMachineConfig() {
 }
 
 bool MachineProcessor::isOnboardSectionControlActive() const {
+    // Ohne Section-Treiber gibt es keine Onboard-Section-Control - auch dann
+    // nicht, wenn die Konfiguration sie einschaltet. Sonst wuerde die Firmware
+    // gegen einen nicht vorhandenen Chip arbeiten.
+    if (!sectionOutputsAvailable) {
+        return false;
+    }
+
     // Internal flag is stored as sleep mode.
     if (!configManager.getSectionControlSleepMode()) {
         return true;  // Sleep mode off -> onboard section control active.

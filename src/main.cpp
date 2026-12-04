@@ -17,6 +17,7 @@
 #include "IMUProcessor.h"
 #include "NAVProcessor.h"
 #include "I2CManager.h"
+#include "BoardInventory.h"
 #include "CANManager.h"
 #include "ADProcessor.h"
 #include "PWMProcessor.h"
@@ -406,6 +407,18 @@ void FLASHMEM setup()
   {
     LOG_ERROR(EventSource::SYSTEM, "I2CManager FAILED");
   }
+
+  // Bestandsaufnahme der I2C-Bausteine - EINMAL, direkt nach der Bus-Init und
+  // VOR allen Modulen, die I2C nutzen (LED, Machine, AD, IMU).
+  //
+  // Grund: Neue Platinen sind nicht immer voll bestueckt. Ohne diese Probe
+  // meldet MachineProcessor beim fehlenden PCA9685 einen Fehler und ist tot,
+  // obwohl der Rest der Firmware laufen koennte. Mit der Probe wissen die
+  // Module vorher, ob ihr Baustein da ist.
+  //
+  // Die Probe pingt nur die bekannten Adressen mit 2 ms Timeout (siehe
+  // BoardInventory.cpp) und dauert typisch < 30 ms.
+  boardInventory.probe();
 
   // Initialize LED Manager FSM (needs I2C)
   if (ledManagerFSM.init()) 

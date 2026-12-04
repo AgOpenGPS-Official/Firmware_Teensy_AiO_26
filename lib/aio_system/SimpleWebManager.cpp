@@ -8,6 +8,7 @@
 // Web server implementation using SimpleHTTPServer to replace AsyncWebServer
 
 #include "SimpleWebManager.h"
+#include "BoardInventory.h"
 #include "ConfigManager.h"
 #include "EventLogger.h"
 #include "Version.h"
@@ -264,6 +265,46 @@ void FLASHMEM SimpleWebManager::setupRoutes() {
     // Returns the modules[] array from the ESP32 buildStatusJson()
     httpServer.on("/api/modules", [this](EthernetClient& client, const String& method, const String& query) {
         handleApiModules(client);
+    });
+
+    // /api/hardware/inventory -> welche I2C-Bausteine sind auf dieser Platine?
+    // Ergebnis der EINMALIGEN Bestandsaufnahme beim Start (BoardInventory).
+    // Damit laesst sich eine neue, nicht voll bestueckte Platine ohne Log-Zugriff
+    // pruefen: fehlt der Section-Treiber (0x44) oder der LED-Treiber (0x70)?
+    //
+    // Nicht enthalten: der PWM-Motortreiber (DRV8701/Cytron/IBT-2) - der haengt
+    // an PWM-Pins und hat keinen I2C-Anschluss, er ist hier grundsaetzlich nicht
+    // sichtbar. Keya-Motoren melden sich per CAN.
+    httpServer.on("/api/hardware/inventory", [](EthernetClient& client, const String& method, const String& query) {
+        const BoardInventory& inv = boardInventory.get();
+
+        char addressList[40];
+        int pos = 0;
+        for (uint8_t i = 0; i < inv.addressCount && pos < (int)sizeof(addressList) - 6; i++) {
+            pos += snprintf(addressList + pos, sizeof(addressList) - pos, "%s%u",
+                            (i == 0) ? "" : ",", (unsigned)inv.addresses[i]);
+        }
+        if (pos == 0) {
+            addressList[0] = '\0';
+        }
+
+        char json[256];
+        snprintf(json, sizeof(json),
+                 "{\"probed\":%s,\"mcp23017\":%s,\"pca9685Section\":%s,\"pca9685Led\":%s,"
+                 "\"ads1115\":%s,\"bno08x\":%s,\"addressCount\":%u,\"addresses\":[%s],"
+                 "\"probedAtMs\":%lu,\"probeDurationUs\":%lu}",
+                 inv.probed ? "true" : "false",
+                 inv.mcp23017 ? "true" : "false",
+                 inv.pca9685Section ? "true" : "false",
+                 inv.pca9685Led ? "true" : "false",
+                 inv.ads1115 ? "true" : "false",
+                 inv.bno08x ? "true" : "false",
+                 (unsigned)inv.addressCount,
+                 addressList,
+                 (unsigned long)inv.probedAtMs,
+                 (unsigned long)inv.probeDurationUs);
+
+        SimpleHTTPServer::sendJSON(client, json);
     });
     
     // EventLogger page

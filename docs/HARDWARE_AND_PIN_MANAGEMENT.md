@@ -223,9 +223,47 @@ if (timer >= 0) {
 ## I2C Device Management
 
 ### Device Addresses
-- **0x44**: PCA9685 for sections
+- **0x20..0x27**: MCP23017 I/O expander
+- **0x44**: PCA9685 for sections (Section Control, and the Danfoss valve)
 - **0x70**: PCA9685 for LEDs
+- **0x48/0x49**: ADS1115 external ADC
 - **0x4A/0x4B**: BNO08x IMU
+
+### Board Inventory (startup probe)
+Not every board is fully populated. `BoardInventory`
+(`lib/aio_system/BoardInventory.{h,cpp}`) probes the known addresses **once**
+at startup, right after `i2cManager.initializeI2C()` and before any module that
+uses I2C.
+
+```cpp
+boardInventory.probe();                    // in setup()
+if (boardInventory.hasSectionDriver()) {   // true if PCA9685 answered on 0x44
+    ...
+}
+```
+
+**Why not a full bus scan:** `I2CManager::detectDevices()` scans 0x08..0x77 -
+112 addresses. With the Teensyduino default timeout of 50 ms per missing
+address that is up to 5.6 s, and a stuck bus can block. That is why it was
+disabled ("can hang with misbehaving devices"). `BoardInventory` pings only
+the 14 known addresses with a 2 ms timeout (~30 ms total) and restores the
+50 ms default afterwards.
+
+**What is NOT detectable:** the PWM motor driver (DRV8701 / Cytron MD30C /
+IBT-2). It is driven by PWM pins and an nFAULT pin and has no I2C connection.
+It therefore still comes from the configuration (PGN251 Byte 8) or from the
+Keya CAN heartbeat. Danfoss runs over 0x44 and is therefore covered by the
+section driver flag - but 0x44 cannot tell SC and Danfoss apart, that is a
+configuration decision.
+
+**Query at runtime:**
+
+```
+GET /api/hardware/inventory
+{"probed":true,"mcp23017":false,"pca9685Section":true,"pca9685Led":true,
+ "ads1115":false,"bno08x":true,"addressCount":3,"addresses":[68,74,112],
+ "probedAtMs":12345,"probeDurationUs":2871}
+```
 
 ### Bus Management
 - 1MHz operation for reliability
@@ -255,6 +293,6 @@ Solution: Check connections, verify pull-up resistors
 ## Future Considerations
 
 - Dynamic pin remapping support
-- Hot-plug hardware detection
+- Periodic (runtime) hardware re-probe - startup probe only today
 - Extended processor support
 - GPIO expander integration
