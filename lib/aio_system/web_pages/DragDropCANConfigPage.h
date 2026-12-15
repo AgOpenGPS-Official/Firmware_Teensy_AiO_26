@@ -773,8 +773,9 @@ const char DRAG_DROP_CAN_CONFIG_PAGE[] PROGMEM = R"rawliteral(
                 if (response.ok) {
                     const config = await response.json();
 
-                    // Set brand
-                    state.selectedBrand = config.brand || 6;
+                    // Set brand. 0 (Disabled) is a valid value - "|| 6" would turn it into
+                    // Generic on load and the next Save would persist Generic again.
+                    state.selectedBrand = (config.brand !== undefined && config.brand !== null) ? config.brand : 6;
                     document.getElementById('brandSelect').value = state.selectedBrand;
 
                     // Set bus speeds and names

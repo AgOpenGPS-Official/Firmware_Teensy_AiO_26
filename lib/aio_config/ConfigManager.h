@@ -31,8 +31,8 @@ enum class CANBusName : uint8_t {
 
 // CAN Steer configuration structure
 struct CANSteerConfig {
-    // Brand selection
-    uint8_t brand = 9;          // 0=Disabled, 1=Fendt, 2=Valtra, etc, 9=Generic (default)
+    // Brand selection (values match TractorBrand in TractorCANDriver.h)
+    uint8_t brand = 0;          // 0=Disabled (default), 6=Generic, 9=Valtra/Massey, see TractorBrand
 
     // CAN1 configuration
     uint8_t can1Speed = 0;      // 0=250k, 1=500k

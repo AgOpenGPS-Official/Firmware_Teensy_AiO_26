@@ -868,13 +868,18 @@ void ConfigManager::loadCANSteerConfig()
 
     if (marker != 0xCA)
     {
-        LOG_INFO(EventSource::CONFIG, "No valid CAN Steer config found, using defaults");
-        canSteerConfig = CANSteerConfig(); // Use default values
+        LOG_INFO(EventSource::CONFIG, "No valid CAN Steer config found, using defaults (CAN disabled)");
+        canSteerConfig = CANSteerConfig(); // Defaults: brand = 0 (Disabled)
         return;
     }
 
     // Load the entire struct
     EEPROM.get(addr, canSteerConfig);
+
+    // Clamp stale/corrupt values. Brand must be 0 (Disabled) or a valid TractorBrand (1..9).
+    // A leftover brand without any CAN function is ignored by MotorDriverManager at boot,
+    // but must not invent a CAN brand out of uninitialised EEPROM.
+    if (canSteerConfig.brand > 9) canSteerConfig.brand = 0;
 
     // Keya WAS source select: 0=Analog, 1=CAN curve, 2=Virtual (fusion). Clamp stale/corrupt values.
     if (canSteerConfig.reserved[0] > 2) canSteerConfig.reserved[0] = 0;

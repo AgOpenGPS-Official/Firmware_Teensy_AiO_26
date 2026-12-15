@@ -2043,7 +2043,8 @@ void FLASHMEM SimpleWebManager::handleCANConfig(EthernetClient& client, const St
 
         // Update config from JSON
         if (!doc["brand"].isNull()) {
-            config.brand = doc["brand"];
+            // 0=Disabled, 1..9 = TractorBrand (see TractorCANDriver.h). Clamp invalid values.
+            config.brand = (uint8_t)constrain((int)doc["brand"], 0, 9);
         }
         if (!doc["can1Speed"].isNull()) {
             config.can1Speed = doc["can1Speed"];

@@ -42,6 +42,12 @@ private:
     
     // Configuration from EEPROM
     uint8_t motorConfigByte = 0x00;  // From PGN251 Byte 8
+
+    // The active CAN driver (TractorCANDriver). Either it IS the motor driver
+    // (Keya motor or brand steering valve as actuator) or it is a separate
+    // input-only instance that provides CAN buttons/hitch/kickout next to a
+    // PWM/Danfoss actuator. nullptr when no CAN function is configured.
+    TractorCANDriver* canDriver = nullptr;
     
     // Private constructor for singleton
     MotorDriverManager() {}
@@ -73,6 +79,9 @@ public:
     // Update motor configuration from PGN251
     void updateMotorConfig(uint8_t configByte);
     
+    // Get the active CAN driver (actuator or input-only), nullptr if none configured
+    TractorCANDriver* getCANDriver() const { return canDriver; }
+
     // Get detection results
     MotorDriverType getDetectedType() const { return detectedType; }
     KickoutType getKickoutType() const { return kickoutType; }

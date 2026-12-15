@@ -51,7 +51,12 @@ namespace { void vehicleSetupSaveTrampoline(); }
 AutosteerProcessor* AutosteerProcessor::instance = nullptr;
 
 // Helper function: Get brand-specific valve/motor not ready message
-static const char* getTractorValveMessage(TractorBrand brand) {
+// isKeya = true only when a Keya motor is the actuator (KEYA function assigned); a
+// Generic brand without Keya is a plain CAN valve/WAS setup and must not claim a Keya.
+static const char* getTractorValveMessage(TractorBrand brand, bool isKeya) {
+    if (isKeya) {
+        return "Keya motor not responding! Check CAN connection.";
+    }
     switch (brand) {
         case TractorBrand::VALTRA_MASSEY:
             return "Valtra/MF steering valve not ready! Check CAN connection.";
@@ -69,7 +74,7 @@ static const char* getTractorValveMessage(TractorBrand brand) {
         case TractorBrand::LINDNER:
             return "Lindner steering valve not ready! Check CAN connection.";
         case TractorBrand::GENERIC:
-            return "Keya motor not responding! Check CAN connection.";
+            return "Generic CAN steering not ready! Check CAN connection.";
         default:
             return "Tractor steering not ready! Check CAN connection.";
     }
@@ -174,6 +179,11 @@ bool AutosteerProcessor::init() {
     kickoutMonitor = KickoutMonitor::getInstance();
     if (kickoutMonitor) {
         kickoutMonitor->init(motorPTR);
+        // CAN kickout also applies when a separate CAN input driver runs next to PWM/Danfoss
+        TractorCANDriver* canDrv = MotorDriverManager::getInstance()->getCANDriver();
+        if (canDrv) {
+            kickoutMonitor->setCANDriver(canDrv);
+        }
         LOG_INFO(EventSource::AUTOSTEER, "KickoutMonitor initialized");
     } else {
         LOG_ERROR(EventSource::AUTOSTEER, "Failed to initialize KickoutMonitor");
@@ -500,9 +510,10 @@ void AutosteerProcessor::process() {
             bool canEngagePressed = false;
             const char* canEngageLabel = "button";
 
-            if (motorPTR && motorPTR->getType() == MotorDriverType::TRACTOR_CAN) {
-                TractorCANDriver* tractorCAN = static_cast<TractorCANDriver*>(motorPTR);
-
+            // CAN engage buttons (armrest): the CAN driver is either the actuator itself
+            // (TractorCAN/Keya) or a separate input-only instance next to a PWM/Danfoss motor.
+            TractorCANDriver* tractorCAN = MotorDriverManager::getInstance()->getCANDriver();
+            if (tractorCAN) {
                 // Unified path: protocol engine handles edge detection internally
                 if (tractorCAN->checkEngageEvent()) {
                     canEngagePressed = true;
@@ -579,20 +590,15 @@ void AutosteerProcessor::process() {
 
                     if (tractorCAN) {
                         TractorBrand brand = tractorCAN->getCurrentBrand();
-                        bool motorReady = false;
-
-                        // Check readiness based on brand
-                        if (brand == TractorBrand::GENERIC) {
-                            // Keya CAN - check heartbeat
-                            motorReady = tractorCAN->isHeartbeatValid();
-                        } else {
-                            // Tractor brands - check valve ready
-                            motorReady = tractorCAN->isValveReady();
-                        }
+                        bool isKeya = tractorCAN->hasKeyaMotor();
+                        // Keya motor: heartbeat is the readiness signal. Otherwise the
+                        // tractor CAN valve must report ready (also for Generic brand).
+                        bool motorReady = isKeya ? tractorCAN->isHeartbeatValid()
+                                                 : tractorCAN->isValveReady();
 
                         // Block engagement if not ready
                         if (!motorReady) {
-                            const char* message = getTractorValveMessage(brand);
+                            const char* message = getTractorValveMessage(brand, isKeya);
                             MessageBuilder::sendHardwarePopup(message, 5, 1);  // 5 sec, warning color
 
                             LOG_WARNING(EventSource::AUTOSTEER,
@@ -636,18 +642,13 @@ void AutosteerProcessor::process() {
 
                         if (tractorCAN) {
                             TractorBrand brand = tractorCAN->getCurrentBrand();
-                            bool motorReady = false;
-
-                            // Check readiness based on brand
-                            if (brand == TractorBrand::GENERIC) {
-                                motorReady = tractorCAN->isHeartbeatValid();
-                            } else {
-                                motorReady = tractorCAN->isValveReady();
-                            }
+                            bool isKeya = tractorCAN->hasKeyaMotor();
+                            bool motorReady = isKeya ? tractorCAN->isHeartbeatValid()
+                                                     : tractorCAN->isValveReady();
 
                             // Block engagement if not ready
                             if (!motorReady) {
-                                const char* message = getTractorValveMessage(brand);
+                                const char* message = getTractorValveMessage(brand, isKeya);
                                 MessageBuilder::sendHardwarePopup(message, 5, 1);
 
                                 LOG_WARNING(EventSource::AUTOSTEER,
@@ -699,20 +700,14 @@ void AutosteerProcessor::process() {
                 TractorCANDriver* tractorCAN = static_cast<TractorCANDriver*>(motorPTR);
                 if (tractorCAN) {
                     TractorBrand brand = tractorCAN->getCurrentBrand();
-                    bool motorReady = false;
-
-                    if (brand == TractorBrand::GENERIC) {
-                        // Keya motor - check heartbeat validity
-                        motorReady = tractorCAN->isHeartbeatValid();
-                    } else {
-                        // Tractor CAN valve - check valve ready status
-                        motorReady = tractorCAN->isValveReady();
-                    }
+                    bool isKeya = tractorCAN->hasKeyaMotor();
+                    bool motorReady = isKeya ? tractorCAN->isHeartbeatValid()
+                                             : tractorCAN->isValveReady();
 
                     // If not ready, briefly arm so AOG sees the state change
                     // (needed for OSB handshake), then schedule a deferred disarm
                     if (!motorReady) {
-                        const char* message = getTractorValveMessage(brand);
+                        const char* message = getTractorValveMessage(brand, isKeya);
                         MessageBuilder::sendHardwarePopup(message, 5, 1);
 
                         LOG_WARNING(EventSource::AUTOSTEER,
@@ -771,14 +766,14 @@ void AutosteerProcessor::process() {
         TractorCANDriver* tractorCAN = static_cast<TractorCANDriver*>(motorPTR);
         if (tractorCAN) {
             TractorBrand brand = tractorCAN->getCurrentBrand();
-            bool motorReady = (brand == TractorBrand::GENERIC)
-                ? tractorCAN->isHeartbeatValid()
-                : tractorCAN->isValveReady();
+            bool isKeya = tractorCAN->hasKeyaMotor();
+            bool motorReady = isKeya ? tractorCAN->isHeartbeatValid()
+                                     : tractorCAN->isValveReady();
 
             if (!motorReady) {
                 steerState = 1;  // Disarm
                 emergencyStop();
-                const char* message = getTractorValveMessage(brand);
+                const char* message = getTractorValveMessage(brand, isKeya);
                 MessageBuilder::sendHardwarePopup(message, 5, 1);
                 LOG_WARNING(EventSource::AUTOSTEER, "Autosteer DISARMED - valve/motor not ready during steering");
             }
@@ -1501,8 +1496,9 @@ void AutosteerProcessor::selectSteerAngle() {
     bool isTractorCANKeya = false;
     bool valveDataReceived = false;
     uint8_t keyaWasSource = 0;  // 0=Analog, 1=CAN curve, 2=Virtual (fusion) - only used when isTractorCANKeya
-    if (motorPTR && motorPTR->getType() == MotorDriverType::TRACTOR_CAN) {
-        TractorCANDriver* tractorCAN = static_cast<TractorCANDriver*>(motorPTR);
+    TractorCANDriver* canDriver = MotorDriverManager::getInstance()->getCANDriver();
+    if (canDriver) {
+        TractorCANDriver* tractorCAN = canDriver;
         isTractorCANKeya = (tractorCAN && tractorCAN->hasKeyaMotor());
         valveDataReceived = (tractorCAN && tractorCAN->isValveDataReceived());
         CANSteerConfig canConfig = configManager.getCANSteerConfig();

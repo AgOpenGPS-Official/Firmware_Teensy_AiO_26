@@ -207,6 +207,11 @@ void taskMotorDriver() {
   if (motorPTR) {
     motorPTR->process();
   }
+  // Separate CAN input driver (buttons/hitch next to PWM/Danfoss): read its buses too
+  TractorCANDriver* canDrv = MotorDriverManager::getInstance()->getCANDriver();
+  if (canDrv && static_cast<MotorDriverInterface*>(canDrv) != motorPTR) {
+    canDrv->process();
+  }
 }
 
 // 10Hz Tasks (100ms)
@@ -465,6 +470,18 @@ void FLASHMEM setup()
     LOG_INFO(EventSource::SYSTEM, "Motor driver initialized");
   } else {
     LOG_ERROR(EventSource::SYSTEM, "Motor driver FAILED");
+  }
+
+  // Separate CAN input driver (buttons/hitch on CAN while a PWM/Danfoss motor is the
+  // actuator). When CAN is the actuator itself, getCANDriver() == motorPTR and it was
+  // already initialized above.
+  TractorCANDriver* canInputDriver = MotorDriverManager::getInstance()->getCANDriver();
+  if (canInputDriver && static_cast<MotorDriverInterface*>(canInputDriver) != motorPTR) {
+    if (canInputDriver->init()) {
+      LOG_INFO(EventSource::SYSTEM, "CAN input driver initialized (CAN functions active, actuator unchanged)");
+    } else {
+      LOG_ERROR(EventSource::SYSTEM, "CAN input driver FAILED");
+    }
   }
 
   // Initialize PWMProcessor AFTER motor driver (they conflict on PWM resolution)

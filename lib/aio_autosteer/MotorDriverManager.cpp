@@ -25,17 +25,35 @@ MotorDriverInterface* MotorDriverManager::detectAndCreateMotorDriver(HardwareMan
     // Initialize detection
     init();
 
-    // First check if TractorCANDriver is configured
+    // CAN config decides whether the CAN driver is the steering actuator or only
+    // an input source (buttons/hitch/kickout) next to a PWM/Danfoss motor:
+    //   - STEERING or KEYA function assigned -> CAN drives the steering (no PWM)
+    //   - only BUTTONS/HITCH/IMPLEMENT      -> CAN is input only, motor comes from motorConfigByte
+    //   - brand Disabled or no function     -> no CAN driver at all
     extern ConfigManager configManager;
     CANSteerConfig canConfig = configManager.getCANSteerConfig();
 
-    if (canConfig.brand != 0) {  // 0 = DISABLED
-        // Use TractorCANDriver for all CAN-based steering
+    const uint8_t anyFunction = canConfig.can1Function | canConfig.can2Function | canConfig.can3Function;
+    const bool canBrandEnabled = (canConfig.brand != static_cast<uint8_t>(TractorBrand::DISABLED));
+    const bool keyaConfigured = (anyFunction & static_cast<uint8_t>(CANFunction::KEYA)) != 0;
+    const bool steeringConfigured = (anyFunction & static_cast<uint8_t>(CANFunction::STEERING)) != 0;
+    const bool canIsActuator = canBrandEnabled && (keyaConfigured || steeringConfigured);
+    const bool canInputOnly = canBrandEnabled && !canIsActuator && (anyFunction != 0);
+
+    if (canBrandEnabled && anyFunction == 0) {
+        LOG_WARNING(EventSource::AUTOSTEER,
+                    "CAN brand %d configured but no CAN function assigned - CAN driver not started",
+                    canConfig.brand);
+    }
+
+    if (canIsActuator) {
         detectedType = MotorDriverType::TRACTOR_CAN;
         detectionComplete = true;
-        LOG_INFO(EventSource::AUTOSTEER, "Using TractorCANDriver - Brand: %d", canConfig.brand);
+        LOG_INFO(EventSource::AUTOSTEER,
+                 "Using TractorCANDriver as steering actuator - Brand: %d (Keya=%d, Steering=%d)",
+                 canConfig.brand, keyaConfigured ? 1 : 0, steeringConfigured ? 1 : 0);
     } else {
-        // Original detection logic for non-CAN motors
+        // Original detection logic for non-CAN motors (PWM/Danfoss/Keya serial)
         // Wait for detection to complete (reduced to 1 second since no Keya auto-detect)
         uint32_t startTime = millis();
 
@@ -72,7 +90,20 @@ MotorDriverInterface* MotorDriverManager::detectAndCreateMotorDriver(HardwareMan
     LOG_INFO(EventSource::AUTOSTEER, "Motor driver detected: %s", driverName);
     
     // Create the motor driver
-    return createMotorDriver(detectedType, hwMgr, canMgr);
+    MotorDriverInterface* driver = createMotorDriver(detectedType, hwMgr, canMgr);
+
+    if (detectedType == MotorDriverType::TRACTOR_CAN) {
+        // CAN driver is the actuator itself
+        canDriver = static_cast<TractorCANDriver*>(driver);
+    } else if (canInputOnly) {
+        // PWM/Danfoss actuator stays active; CAN only provides buttons/hitch/kickout
+        canDriver = new TractorCANDriver();
+        LOG_INFO(EventSource::AUTOSTEER,
+                 "TractorCANDriver created as CAN input only (buttons/hitch) - actuator is %s",
+                 driverName);
+    }
+
+    return driver;
 }
 
 MotorDriverInterface* MotorDriverManager::createMotorDriver(MotorDriverType type, 

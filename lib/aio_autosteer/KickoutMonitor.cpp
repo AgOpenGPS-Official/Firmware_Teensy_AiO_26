@@ -30,6 +30,7 @@ KickoutMonitor::KickoutMonitor() :
     configMgr(nullptr),
     adProcessor(nullptr),
     motorDriver(nullptr),
+    canDriver(nullptr),
     encoderProc(nullptr),
     encoderPulseCount(0),
     lastPulseCheck(0),
@@ -242,8 +243,10 @@ void KickoutMonitor::process() {
 
             // Motor already knows about its own slip condition
         }
-        else if (motorType == MotorDriverType::TRACTOR_CAN && !isTractorCANKeya && checkCANKickout()) {
-            // Generic CAN kickout detection (via JSON config, e.g., MF V-Bus valve status)
+        else if (!isTractorCANKeya && checkCANKickout()) {
+            // Generic CAN kickout detection (via JSON config, e.g., MF V-Bus valve status).
+            // Works for a CAN steering actuator as well as for an input-only CAN driver
+            // next to a PWM/Danfoss motor.
             kickoutActive = true;
             kickoutReason = CAN_KICKOUT;
             kickoutTime = millis();
@@ -251,8 +254,11 @@ void KickoutMonitor::process() {
             LOG_WARNING(EventSource::AUTOSTEER, "KICKOUT: %s", getReasonString());
 
             // Notify TractorCAN driver to reset its kickout flag
-            TractorCANDriver* tractorCAN = static_cast<TractorCANDriver*>(motorDriver);
-            tractorCAN->resetKickoutDetected();
+            if (canDriver) {
+                canDriver->resetKickoutDetected();
+            } else if (motorType == MotorDriverType::TRACTOR_CAN) {
+                static_cast<TractorCANDriver*>(motorDriver)->resetKickoutDetected();
+            }
 
             // No need to call handleKickout - CAN kickout is already handled by protocol engine
         }
@@ -296,7 +302,7 @@ void KickoutMonitor::process() {
 
             case CAN_KICKOUT:
                 // CAN kickout clears when protocol engine reports no kickout
-                if (motorType == MotorDriverType::TRACTOR_CAN && !isTractorCANKeya && checkCANKickout()) {
+                if (!isTractorCANKeya && checkCANKickout()) {
                     conditionsNormal = false;
                 }
                 break;
@@ -473,12 +479,16 @@ bool KickoutMonitor::checkJDPWMKickout() {
 }
 
 bool KickoutMonitor::checkCANKickout() {
-    // Check if motor driver is TractorCAN and has kickout detection
-    if (!motorDriver || motorDriver->getType() != MotorDriverType::TRACTOR_CAN) {
+    // The CAN driver may be the actuator itself (TractorCAN) or a separate input-only
+    // instance next to a PWM/Danfoss motor. Fall back to motorDriver for old call paths.
+    TractorCANDriver* tractorCAN = canDriver;
+    if (!tractorCAN && motorDriver && motorDriver->getType() == MotorDriverType::TRACTOR_CAN) {
+        tractorCAN = static_cast<TractorCANDriver*>(motorDriver);
+    }
+    if (!tractorCAN) {
         return false;
     }
 
-    TractorCANDriver* tractorCAN = static_cast<TractorCANDriver*>(motorDriver);
     return tractorCAN->isKickoutDetected();
 }
 
