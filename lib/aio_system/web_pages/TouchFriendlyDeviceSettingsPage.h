@@ -203,6 +203,24 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
             gap: 15px;
             margin-bottom: 20px;
         }
+
+        .pin-list .status-item {
+            padding: 8px 0;
+        }
+
+        .pin-tram {
+            color: #8e44ad;
+            font-weight: 700;
+        }
+
+        .live-on {
+            color: #27ae60;
+            font-weight: 700;
+        }
+
+        .live-off {
+            color: #7f8c8d;
+        }
     </style>
     <script>
         function toggleJDPWMSensitivity() {
@@ -247,6 +265,7 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                 if (data.status === 'saved') {
                     document.getElementById('status').innerHTML = 
                         '<div class="status success">Settings saved successfully!</div>';
+                    loadSectionStatus();
                     setTimeout(() => {
                         document.getElementById('status').innerHTML = '';
                     }, 5000);
@@ -293,9 +312,97 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                 });
         }
         
+        function setLiveState(el, on) {
+            if (!el) return;
+            el.className = on ? 'live-on' : 'live-off';
+        }
+
+        function renderSectionStatus(data) {
+            const hw = document.getElementById('scHwStatus');
+            if (hw) {
+                if (data.sectionOutputsAvailable) {
+                    hw.textContent = 'Section control hardware: detected (PCA9685 at 0x44).';
+                    hw.style.color = '#27ae60';
+                } else {
+                    hw.textContent = 'Section control hardware: NOT detected (PCA9685 at 0x44 missing) - outputs are not available on this board.';
+                    hw.style.color = '#c0392b';
+                }
+            }
+
+            const active = document.getElementById('scActiveStatus');
+            if (active) {
+                active.textContent = data.sectionControlActive ? 'Active' : (data.sectionControlSleepMode ? 'Off (sleep mode)' : 'Off');
+                setLiveState(active, !!data.sectionControlActive);
+            }
+
+            const right = document.getElementById('scTramRight');
+            if (right) {
+                let text = 'OFF';
+                if (data.tramRight) {
+                    if (!data.sectionOutputsAvailable) text = 'ON (no section hardware)';
+                    else if (!data.tramRightMapped) text = 'ON (not mapped to a section)';
+                    else if (!data.sectionControlActive) text = 'ON (output disabled)';
+                    else text = 'ON';
+                }
+                right.textContent = text;
+                setLiveState(right, !!data.tramRightEffective);
+            }
+
+            const left = document.getElementById('scTramLeft');
+            if (left) {
+                let text = 'OFF';
+                if (data.tramLeft) {
+                    if (!data.sectionOutputsAvailable) text = 'ON (no section hardware)';
+                    else if (!data.tramLeftMapped) text = 'ON (not mapped to a section)';
+                    else if (!data.sectionControlActive) text = 'ON (output disabled)';
+                    else text = 'ON';
+                }
+                left.textContent = text;
+                setLiveState(left, !!data.tramLeftEffective);
+            }
+
+            const danfoss = document.getElementById('scDanfoss');
+            if (danfoss) {
+                danfoss.textContent = data.danfossValve ? 'Yes (SEC5/SEC6 reserved)' : 'No';
+            }
+
+            const pinList = document.getElementById('scPinList');
+            if (pinList && Array.isArray(data.outputs)) {
+                let html = '';
+                data.outputs.forEach(function(o) {
+                    let name = o.name || 'Unassigned';
+                    if (data.danfossValve && o.slot >= 5) name += ' (Danfoss reserved)';
+                    const cls = (o.function === 19 || o.function === 20) ? 'pin-tram' : '';
+                    html += '<div class="status-item"><span>SEC' + o.slot + '</span><span class="' + cls + '">' + name + '</span></div>';
+                });
+                pinList.innerHTML = html;
+            }
+        }
+
+        function loadSectionStatus() {
+            fetch('/api/sectioncontrol/status')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'ok') renderSectionStatus(data);
+                })
+                .catch(error => console.error('Error loading section control status:', error));
+        }
+
+        function pollSectionStatus() {
+            fetch('/api/sectioncontrol/status')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'ok') renderSectionStatus(data);
+                })
+                .catch(() => {});
+        }
+
         window.onload = function() {
             loadSettings();
+            loadSectionStatus();
         };
+
+        setInterval(pollSectionStatus, 1000);
     </script>
 </head>
 <body>
@@ -503,6 +610,46 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
 
             </div>
         </form>
+
+        <div class="card" id="sectionControlStatusCard">
+            <h2 style="color:#2c3e50; border-bottom:2px solid #ecf0f1; text-align:left;">Section Control Status (read-only)</h2>
+
+            <div class="help-text" id="scHwStatus" style="margin-bottom:8px;">Checking section control hardware...</div>
+
+            <div class="status-item">
+                <span>OnBoard Section Control</span>
+                <span id="scActiveStatus">-</span>
+            </div>
+            <div class="status-item">
+                <span>Tramline Right from AgOpenGPS (PGN 239 bit 0)</span>
+                <span id="scTramRight">-</span>
+            </div>
+            <div class="status-item">
+                <span>Tramline Left from AgOpenGPS (PGN 239 bit 1)</span>
+                <span id="scTramLeft">-</span>
+            </div>
+            <div class="status-item">
+                <span>Danfoss valve on SEC5/SEC6</span>
+                <span id="scDanfoss">-</span>
+            </div>
+
+            <div style="margin-top:12px; font-weight:600; color:#2c3e50;">AgOpenGPS pin assignment (PGN 236):</div>
+            <div class="pin-list" id="scPinList">
+                <div class="status-item"><span>SEC1</span><span>-</span></div>
+                <div class="status-item"><span>SEC2</span><span>-</span></div>
+                <div class="status-item"><span>SEC3</span><span>-</span></div>
+                <div class="status-item"><span>SEC4</span><span>-</span></div>
+                <div class="status-item"><span>SEC5</span><span>-</span></div>
+                <div class="status-item"><span>SEC6</span><span>-</span></div>
+            </div>
+
+            <div class="help-text" style="margin-top:10px;">
+                The mapping comes from AgOpenGPS: Config &rarr; Relay/Pin Config, <strong>Pin 1..6 = SEC1..SEC6</strong>.
+                For tramlines set e.g. Pin 5 = Tram Right and Pin 6 = Tram Left, then press Send (PGN 236).
+                Pins 7..24 are stored in EEPROM but have no output on the AiO board.
+                OnBoard Section Control off (sleep mode) disables sections and tramline outputs.
+            </div>
+        </div>
     </div>
 </body>
 </html>

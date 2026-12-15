@@ -60,6 +60,9 @@ Hardware configuration:
 - Pin assignments
 - Output configuration
 - System parameters
+- Read-only Section Control status: PCA9685 0x44 hardware, OnBoard SC active,
+  AgOpenGPS PGN 236 pin assignment for SEC1..SEC6, live tramline bits from
+  PGN 239 (`GET /api/sectioncontrol/status`, polled at 1 Hz)
 
 ### Analog/Work Switch (`/analog_work_switch`)
 

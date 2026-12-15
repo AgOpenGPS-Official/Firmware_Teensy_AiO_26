@@ -97,9 +97,15 @@ AiO v26 is a modular agricultural control system built on the Teensy 4.1 platfor
 - Manages section control for implements (sprayers, seeders, etc.)
 - Controls up to 16 sections via PCA9685 PWM controller at address 0x44
 - Supports machine functions: hydraulic lift, tramlines, and geo-stop
+- Pin functions come from AgOpenGPS PGN 236 (Relay/Pin Config): Pin 1..6 map to
+  SEC1..SEC6; functions 19/20 are Tramline Right/Left, driven by PGN 239 byte 8
+  (bit 0 = right, bit 1 = left). No separate web mapping is needed.
+- Sections (1-16) and tramline outputs (19/20) are gated by
+  `isOnboardSectionControlActive()` (OnBoard Section Control Active / PCA9685 present)
 - Automatically protects outputs 5 & 6 when Danfoss valve is configured
 - Initializes Danfoss valve to 50% PWM (centered) at boot
 - Configurable output types: simple, motor, motor reversed
+- Read-only web status: `GET /api/sectioncontrol/status` (hardware, PGN 236 mapping, live tram bits)
 
 **MotorDriverInterface** (`lib/aio_autosteer/`)
 - Abstract interface for different motor driver types

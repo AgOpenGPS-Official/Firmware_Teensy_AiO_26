@@ -19,6 +19,7 @@
 #include "SimpleOTAHandler.h"
 #include "TelemetryWebSocket.h"
 #include "AutosteerProcessor.h"
+#include "MachineProcessor.h"
 #include "WheelAngleFusion.h"
 #include "NAVProcessor.h"
 #include "GNSSProcessor.h"
@@ -305,6 +306,18 @@ void FLASHMEM SimpleWebManager::setupRoutes() {
                  (unsigned long)inv.probeDurationUs);
 
         SimpleHTTPServer::sendJSON(client, json);
+    });
+
+    // /api/sectioncontrol/status -> read-only Status der Onboard-Section-Control:
+    // Hardware (BoardInventory 0x44), OnBoard-SC aktiv (Sleep-Mode), PGN-236-
+    // Pin-Zuordnung SEC1..SEC6 und Live-Trambits aus PGN 239 Byte 8.
+    // Kein Schreibzugriff - die Zuordnung kommt aus AgOpenGPS (Relay/Pin Config).
+    httpServer.on("/api/sectioncontrol/status", [this](EthernetClient& client, const String& method, const String& query) {
+        if (method == "GET") {
+            handleSectionControlStatus(client);
+        } else {
+            SimpleHTTPServer::send(client, 405, "text/plain", "Method Not Allowed");
+        }
     });
     
     // EventLogger page
@@ -1273,6 +1286,17 @@ void FLASHMEM SimpleWebManager::handleDeviceSettings(EthernetClient& client, con
         config->saveGPSConfig();         // This saves GPS passthrough
         config->saveMiscConfig();        // This saves buzzer volume, LED, PWM filter settings
         config->saveMachineConfig();     // This saves section control sleep mode
+
+        // OnBoard-Section-Control-Schalter wirkt sofort: In updateFunctionStates()
+        // sind Sections (1-16) und Tramline-Ausgaenge (19/20) an
+        // isOnboardSectionControlActive() gekoppelt. Ohne diesen Refresh blieben
+        // die Ausgaenge bis zur naechsten PGN 239 (bzw. 2-s-Watchdog) stehen.
+        MachineProcessor* machineProc = MachineProcessor::getInstance();
+        if (machineProc) {
+            machineProc->updateFunctionStates();
+            machineProc->updateMachineOutputs();
+        }
+
         config->saveModuleIdentConfig(); // This saves shortname / longname / description
         
         // Apply JD PWM mode change to ADProcessor
@@ -1308,6 +1332,59 @@ void FLASHMEM SimpleWebManager::handleDeviceSettings(EthernetClient& client, con
     } else {
         SimpleHTTPServer::send(client, 405, "text/plain", "Method Not Allowed");
     }
+}
+
+void FLASHMEM SimpleWebManager::handleSectionControlStatus(EthernetClient& client) {
+    // Read-only Diagnose der Onboard-Section-Control:
+    //   - Hardware vorhanden? (BoardInventory PCA9685 0x44 -> MachineProcessor)
+    //   - OnBoard-SC aktiv? (Sleep-Mode aus)
+    //   - PGN-236-Pin-Zuordnung der physischen Ausgaenge SEC1..SEC6
+    //   - Live-Trambits aus PGN 239 Byte 8 (Bit0=rechts, Bit1=links)
+    //   - "Effective" = Bit gesetzt UND OnBoard-SC aktiv (Sleep-Gating)
+    MachineProcessor* machine = MachineProcessor::getInstance();
+    ConfigManager* config = ConfigManager::getInstance();
+
+    StaticJsonDocument<768> doc;
+    if (!machine || !config) {
+        doc["status"] = "error";
+        doc["message"] = "Machine/Config unavailable";
+    } else {
+        const uint8_t motorConfig = config->getMotorDriverConfig();
+        const bool hwAvailable = machine->hasSectionOutputs();
+        const bool scActive = machine->isOnboardSectionControlActive();
+        const uint8_t bits = machine->getTramlineBits();
+
+        doc["status"] = "ok";
+        doc["sectionOutputsAvailable"] = hwAvailable;
+        doc["sectionControlActive"] = scActive;
+        doc["sectionControlSleepMode"] = config->getSectionControlSleepMode();
+        doc["danfossValve"] = (motorConfig == 0x01 || motorConfig == 0x03);
+        doc["tramBits"] = bits;
+        doc["tramRight"] = (bits & 0x01) != 0;
+        doc["tramLeft"] = (bits & 0x02) != 0;
+
+        bool tramRightMapped = false;
+        bool tramLeftMapped = false;
+        JsonArray outputs = doc.createNestedArray("outputs");
+        for (uint8_t i = 1; i <= 6; i++) {
+            const uint8_t fn = machine->getPinFunction(i);
+            if (fn == 19) tramRightMapped = true;
+            if (fn == 20) tramLeftMapped = true;
+            JsonObject o = outputs.createNestedObject();
+            o["slot"] = i;             // SEC1..SEC6 (SEC1_SIG..SEC6_SIG)
+            o["function"] = fn;        // 0..21 aus PGN 236 / EEPROM
+            o["name"] = machine->getFunctionName(fn);
+        }
+        doc["tramRightMapped"] = tramRightMapped;
+        doc["tramLeftMapped"] = tramLeftMapped;
+        // "Effective" = Bit gesetzt, auf einen SEC-Ausgang gemappt UND OnBoard-SC aktiv.
+        doc["tramRightEffective"] = scActive && tramRightMapped && ((bits & 0x01) != 0);
+        doc["tramLeftEffective"] = scActive && tramLeftMapped && ((bits & 0x02) != 0);
+    }
+
+    String json;
+    serializeJson(doc, json);
+    SimpleHTTPServer::sendJSON(client, json);
 }
 
 void FLASHMEM SimpleWebManager::handleAnalogWorkSwitchStatus(EthernetClient& client) {

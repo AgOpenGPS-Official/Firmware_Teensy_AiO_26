@@ -82,6 +82,7 @@ private:
     void handleLogViewerData(EthernetClient& client);
     void handleNetworkConfig(EthernetClient& client, const String& method);
     void handleDeviceSettings(EthernetClient& client, const String& method);
+    void handleSectionControlStatus(EthernetClient& client);
     void handleAnalogWorkSwitchStatus(EthernetClient& client);
     void handleAnalogWorkSwitchConfig(EthernetClient& client);
     void handleAnalogWorkSwitchSetpoint(EthernetClient& client);
