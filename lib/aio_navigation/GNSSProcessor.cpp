@@ -108,6 +108,10 @@ bool GNSSProcessor::setup(bool enableDebug, bool enableNoiseFilter)
     // Configure processor
     this->enableDebug = enableDebug;
     this->enableNoiseFilter = enableNoiseFilter;
+    // UBX parser byte/sentence diagnostics follow the same switch (false = silent).
+    if (ubxParser) {
+        ubxParser->debug = enableDebug;
+    }
 
     // Initialize
     if (!init())

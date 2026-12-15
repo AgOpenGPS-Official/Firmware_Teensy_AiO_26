@@ -215,11 +215,11 @@ void EventLogger::loadConfig() {
         saveConfig();
     }
 
-    // Safety check: if enableSerial is somehow false, warn and enable it
+    // Serial output can be switched off persistently (menu '1' / web UI). Respect the
+    // EEPROM setting instead of forcing it on at boot: CommandHandler and the boot
+    // banner write directly, so the serial menu stays usable and '1' re-enables logging.
     if (!config.enableSerial) {
-        Serial.println("[EventLogger] WARNING: Serial was disabled in EEPROM! Enabling for this session.");
-        config.enableSerial = true;
-        // Don't save to EEPROM - let user decide if they want to keep it disabled
+        Serial.println("[EventLogger] Serial output disabled in EEPROM (menu '1' re-enables)");
     }
 }
 

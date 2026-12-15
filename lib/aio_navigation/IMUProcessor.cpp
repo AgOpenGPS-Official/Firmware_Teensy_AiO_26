@@ -232,7 +232,11 @@ void IMUProcessor::process()
 // The pitch is in there because "does the pitch swing with the roll" separates a vibration
 // problem from an axis/mounting one. Direct Serial.printf, not LOG_DEBUG: LOG_DEBUG/IMU reaches
 // the log at boot ("Initial data: ...") but the 1 Hz call never appeared in the 20-35 log.
+// B10.49: own build switch AIO_IMU_LOG (platformio.ini): 0 = off (production), 1 = raw line.
 void FLASHMEM IMUProcessor::logRawImuLine() {
+#if !defined(AIO_IMU_LOG) || (AIO_IMU_LOG == 0)
+    return;
+#else
     if (!bnoParser) return;
     if (Serial.availableForWrite() < 160) return;   // never wait for the host
     Serial.printf("IMU,%lu,%.1f,%.1f,%.1f,%.1f,%.1f,%d,%.2f\r\n",
@@ -241,6 +245,7 @@ void FLASHMEM IMUProcessor::logRawImuLine() {
                   (double)bnoParser->getRoll(),
                   (double)currentData.roll, (double)currentData.pitch,
                   bnoParser->getSwapXY() ? 1 : 0, (double)bnoParser->getYawRate());
+#endif
 }
 
 void IMUProcessor::processBNO085Data()

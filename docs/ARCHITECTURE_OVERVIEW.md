@@ -31,6 +31,9 @@ AiO v26 is a modular agricultural control system built on the Teensy 4.1 platfor
 **EventLogger** (`lib/aio_system/`)
 - Centralized logging system with configurable output to Serial and UDP syslog
 - Supports multiple severity levels and event sources with rate limiting
+- See [LOGGING_AND_DIAGNOSTICS.md](LOGGING_AND_DIAGNOSTICS.md) for the
+  difference between `LOG_*` output and intentionally direct Serial output
+  (boot banner, serial menu, raw `HR`/`PH`/`IMU` logs, `HBUF` dump)
 
 **CommandHandler** (`lib/aio_system/`)
 - Provides interactive serial menu for configuration and debugging

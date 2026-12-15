@@ -106,12 +106,12 @@ void SimpleHTTPServer::handleClient() {
                 } else if (notFoundHandler) {
                     notFoundHandler(client, path, query);
                 } else {
-                    Serial.printf("404: %s\n", path.c_str());
+                    LOG_DEBUG(EventSource::NETWORK, "HTTP 404: %s", path.c_str());
                     handleNotFound(client);
                 }
             }
         } else {
-            Serial.println("HTTP: Parse failed");
+            LOG_DEBUG(EventSource::NETWORK, "HTTP request parse failed");
         }
         
         // Close connection
@@ -328,12 +328,12 @@ void SimpleHTTPServer::sendP(EthernetClient& client, int code, const String& con
                         totalSent += written;
                     } else {
                         // Write failed completely
-                        Serial.printf("HTTP SendP: Write failed at %d bytes\n", totalSent);
+                        LOG_WARNING(EventSource::NETWORK, "HTTP SendP: Write failed at %d bytes", (int)totalSent);
                         return;
                     }
                 } else {
                     // Client not ready after timeout
-                    Serial.printf("HTTP SendP: Client not ready at %d bytes\n", totalSent);
+                    LOG_WARNING(EventSource::NETWORK, "HTTP SendP: Client not ready at %d bytes", (int)totalSent);
                     return;
                 }
                 

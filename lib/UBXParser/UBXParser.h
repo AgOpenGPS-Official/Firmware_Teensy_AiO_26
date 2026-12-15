@@ -193,10 +193,12 @@ private:
     Serial.print("\r\nrefPosHeadingValid: "); Serial.print(refPosHeadingValid);
     Serial.print("\r\nrelPosNormalized: "); Serial.print(relPosNormalized);*/
 
-    //must be all ok
-    if (!gnssFixOk) { Serial.print("\r\n*** gnssFixOk! "); Serial.print(gnssFixOk); Serial.print(" ***"); }
-    if (!diffSoln) { Serial.print("\r\n*** diffSoln! "); Serial.print(diffSoln); Serial.print(" ***"); }
-    if (!relPosValid) { Serial.print("\r\n*** relPosValid! "); Serial.print(relPosValid); Serial.print(" ***"); }
+    //must be all ok - raw diagnostics only with debug (GNSSProcessor::setup(true)); silent in production
+    if (debug) {
+      if (!gnssFixOk) { Serial.print("\r\n*** gnssFixOk! "); Serial.print(gnssFixOk); Serial.print(" ***"); }
+      if (!diffSoln) { Serial.print("\r\n*** diffSoln! "); Serial.print(diffSoln); Serial.print(" ***"); }
+      if (!relPosValid) { Serial.print("\r\n*** relPosValid! "); Serial.print(relPosValid); Serial.print(" ***"); }
+    }
     if (!gnssFixOk || !diffSoln || !relPosValid) return;
 
     if (ubxData.carrSoln > 1) {        // 1 - float, 2 - full RTK
@@ -204,8 +206,9 @@ private:
       ubxData.baseRelRoll = (asin(ubxData.baseRelD / ubxData.baseRelL)) * -RAD_TO_DEG;
       relPosNedReady = true;      // RelPos ready is true so PAOGI will send when the GGA is also ready
     } else {
-      if (!debug) Serial.print("\r\n");
-      Serial.print("    carrSoln: "); Serial.print(ubxData.carrSoln);
+      if (debug) {
+        Serial.print("\r\n    carrSoln: "); Serial.print(ubxData.carrSoln);
+      }
       ubxData.baseRelRoll *= 0.9;     // "level off" dual roll
       relPosNedReady = true;         
     }
@@ -255,6 +258,7 @@ private:
   }
 
   void reportUnhandled(char msgid) {
+    if (!debug) return;
     Serial.print("\r\nGot message ID:");
     Serial.print(msgid & 0xFF, HEX);
     Serial.print(" cls:");
@@ -292,6 +296,19 @@ public:
     this->chka = -1;
     this->chkb = -1;
     this->count = -1;
+    // Diagnostic/status flags start defined: debug used to be undefined and could
+    // be true by chance (byte-by-byte output on Serial).
+    this->relPosNedReady = false;
+    this->useDual = false;
+    this->relPosNedRcvd = false;
+    this->debug = false;
+    this->firstHeadingDetected = false;
+    this->msgPeriod = 0;
+    this->msgReadTime = 0;
+    this->relMissed = 0;
+    this->prevRelposnedMsgTime = 0;
+    this->prevPvtMsgTime = 0;
+    this->startMsgTime = 0;
   }
 
   /**
@@ -369,8 +386,10 @@ public:
        } else {
         this->state = GOT_NONE;
         this->count = -1;
-        Serial.print("\r\n"); Serial.print(millis());
-        Serial.print(" ubx crcA failed");
+        if (debug) {
+          Serial.print("\r\n"); Serial.print(millis());
+          Serial.print(" ubx crcA failed");
+        }
        }
     }
 
@@ -383,8 +402,10 @@ public:
       } else {
         this->state = GOT_NONE;
         this->count = -1;
-        Serial.print("\r\n"); Serial.print(millis());
-        Serial.print(" ubx crcB failed");
+        if (debug) {
+          Serial.print("\r\n"); Serial.print(millis());
+          Serial.print(" ubx crcB failed");
+        }
       }
     }
   }

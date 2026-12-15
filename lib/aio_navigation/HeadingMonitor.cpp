@@ -356,7 +356,10 @@ void FLASHMEM HeadingMonitor::logUniState(const char* tag, bool withRaw) {
         // site cost ~1 kB of RAM1 (the scarce region) in this build, and a raw
         // diagnostic must not be droppable by the INFO token bucket that
         // WheelAngleFusion/HeadingMonitor already oversubscribe. Serial only.
+        // B10.49: raw sentences follow the HR/PH build switch (AIO_HR_LOG=0 -> off).
+#if defined(AIO_HR_LOG) && (AIO_HR_LOG != 0)
         Serial.printf("UNI RAW: %s\n", gnssProcessor.getLastUniRaw());
+#endif
     }
 }
 
