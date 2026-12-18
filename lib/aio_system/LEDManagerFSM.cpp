@@ -6,6 +6,7 @@
 
 // LEDManagerFSM.cpp - FSM-based implementation of front panel LED control
 #include "LEDManagerFSM.h"
+#include "BoardInventory.h"
 #include <Wire.h>
 #include <QNEthernet.h>
 #include "QNetworkBase.h"
@@ -94,16 +95,29 @@ bool LEDManagerFSM::init() {
     // Create PCA9685 driver - explicitly specify Wire like NG-V6
     pwm = new Adafruit_PWMServoDriver(PCA9685_ADDRESS, Wire);
 
-    // Check if PCA9685 is present
-    Wire.beginTransmission(PCA9685_ADDRESS);
-    uint8_t error = Wire.endTransmission();
-    if (error != 0) {
-        LOG_ERROR(EventSource::SYSTEM, "PCA9685 not found at 0x70 (error=%d)", error);
-        delete pwm;
-        pwm = nullptr;
-        return false;
+    // Check if PCA9685 is present.
+    // Die Bestandsaufnahme (BoardInventory) hat bereits geprobt - das spart den
+    // Wire-Timeout und liefert dieselbe Antwort.
+    if (boardInventory.isProbed()) {
+        if (!boardInventory.hasLedDriver()) {
+            LOG_WARNING(EventSource::SYSTEM,
+                        "PCA9685 not found at 0x70 (board inventory) - this board has no front panel LEDs");
+            delete pwm;
+            pwm = nullptr;
+            return false;
+        }
+        LOG_DEBUG(EventSource::SYSTEM, "PCA9685 at 0x70 confirmed by board inventory");
+    } else {
+        Wire.beginTransmission(PCA9685_ADDRESS);
+        uint8_t error = Wire.endTransmission();
+        if (error != 0) {
+            LOG_ERROR(EventSource::SYSTEM, "PCA9685 not found at 0x70 (error=%d)", error);
+            delete pwm;
+            pwm = nullptr;
+            return false;
+        }
+        LOG_DEBUG(EventSource::SYSTEM, "PCA9685 detected at 0x70");
     }
-    LOG_DEBUG(EventSource::SYSTEM, "PCA9685 detected at 0x70");
     
     // Initialize PCA9685
     pwm->begin();

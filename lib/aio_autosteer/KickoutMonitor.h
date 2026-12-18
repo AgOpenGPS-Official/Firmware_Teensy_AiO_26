@@ -13,6 +13,7 @@
 class ConfigManager;
 class ADProcessor;
 class MotorDriverInterface;
+class TractorCANDriver;
 class EncoderProcessor;
 
 class KickoutMonitor
@@ -42,6 +43,9 @@ public:
 
     // Set motor driver (can be called after init)
     void setMotorDriver(MotorDriverInterface *driver) { motorDriver = driver; }
+
+    // Set the CAN driver (actuator itself or separate input-only instance next to PWM)
+    void setCANDriver(TractorCANDriver *driver) { canDriver = driver; }
 
     // Process kickout checks (call frequently)
     void process();
@@ -73,6 +77,7 @@ private:
     ConfigManager *configMgr;
     ADProcessor *adProcessor;
     MotorDriverInterface *motorDriver;
+    TractorCANDriver *canDriver;   // CAN driver for CAN kickout (may differ from motorDriver)
     EncoderProcessor *encoderProc;
 
     // Encoder monitoring
@@ -95,6 +100,10 @@ private:
     bool kickoutActive;
     KickoutReason kickoutReason;
     uint32_t kickoutTime;
+    bool lastKickoutStateForTelemetry;
+    uint32_t currentFreezeStartTime;
+    uint16_t frozenCurrentReading;
+    static constexpr uint32_t POST_KICKOUT_TELEMETRY_MS = 3000;
 
     // Check individual kickout conditions
     bool checkEncoderKickout();

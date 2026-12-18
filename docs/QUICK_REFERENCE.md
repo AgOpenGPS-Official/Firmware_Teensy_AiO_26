@@ -20,15 +20,18 @@
 
 ## Serial Menu
 Press `?` for interactive menu:
-- `1` - Toggle serial output
+- `1` - Toggle EventLogger serial output (`LOG_*` only, stored in EEPROM)
 - `2` - Toggle UDP syslog
-- `3/4` - Decrease/Increase serial level
+- `3/4` - Decrease/Increase serial level (0=EMERGENCY ... 7=DEBUG, default INFO=6)
 - `5/6` - Decrease/Increase UDP level
 - `7` - Toggle rate limiting
 - `T` - Generate test messages
 - `S` - Show statistics
 - `R` - Reset event counter
 - `L` - Toggle loop timing diagnostics
+- `P` - Toggle process timing diagnostics
+- `G` - Toggle GPS->UDP latency display
+- `C`, `Z`, `X` - Scheduler status / timing stats / reset stats
 
 ## LED Status Guide
 
@@ -156,10 +159,13 @@ Press `?` for interactive menu:
 - **Web Response**: <50ms
 
 ## Debugging Tools
-- **Event Logger**: Serial/UDP/WebSocket
+- **Event Logger**: Serial/UDP/WebSocket (log levels, rate limiting, menu `1`-`7`)
 - **Packet Monitor**: PGN traffic log
 - **Hardware Status**: Pin ownership map
 - **CAN Monitor**: Message logging
+- **Raw logs**: `AIO_HR_LOG` (`HR,`/`PH,`/`UNI RAW:`) and `AIO_IMU_LOG` (`IMU,...`) in `platformio.ini`, both `0` in production
+- **UBX debug**: `GNSSProcessor::setup(true, ...)` enables the parser's raw diagnostics
+- Full description: [LOGGING_AND_DIAGNOSTICS.md](LOGGING_AND_DIAGNOSTICS.md)
 
 ## File Structure
 ```

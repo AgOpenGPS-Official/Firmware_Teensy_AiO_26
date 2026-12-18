@@ -1,4 +1,4 @@
-// Firmware_Teensy_AiO-New-Dawn is copyright 2025 by the AOG Group
+﻿// Firmware_Teensy_AiO-New-Dawn is copyright 2025 by the AOG Group
 // Firmware_Teensy_AiO-New-Dawn is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 // Firmware_Teensy_AiO-New-Dawn is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
 // You should have received a copy of the GNU General Public License along with Firmware_Teensy_AiO-New-Dawn. If not, see <https://www.gnu.org/licenses/>.
@@ -203,6 +203,24 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
             gap: 15px;
             margin-bottom: 20px;
         }
+
+        .pin-list .status-item {
+            padding: 8px 0;
+        }
+
+        .pin-tram {
+            color: #8e44ad;
+            font-weight: 700;
+        }
+
+        .live-on {
+            color: #27ae60;
+            font-weight: 700;
+        }
+
+        .live-off {
+            color: #7f8c8d;
+        }
     </style>
     <script>
         function toggleJDPWMSensitivity() {
@@ -220,12 +238,15 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                 udpPassthrough: document.getElementById('udpPassthrough').checked,
                 sensorFusion: document.getElementById('sensorFusion').checked,
                 pwmBrakeMode: document.getElementById('pwmBrakeMode').checked,
+                pwmFilterAlpha: parseInt(document.getElementById('pwmFilterAlpha').value),
+                pwmMinThresholdPct: parseInt(document.getElementById('pwmMinThresholdPct').value),
                 softStartDuration: parseInt(document.getElementById('softStartDuration').value),
                 encoderType: parseInt(document.getElementById('encoderType').value),
                 serialRadioBaud: parseInt(document.getElementById('serialRadioBaud').value),
                 jdPWMEnabled: document.getElementById('pressureMode').value === '1',
                 jdPWMSensitivity: parseInt(document.getElementById('jdPWMSensitivity').value),
-                buzzerVolume: parseInt(document.getElementById('buzzerVolume').value)
+                buzzerVolume: parseInt(document.getElementById('buzzerVolume').value),
+                sectionControlActive: document.getElementById('sectionControlActive').checked
             };
             
             // Show saving status
@@ -244,6 +265,7 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                 if (data.status === 'saved') {
                     document.getElementById('status').innerHTML = 
                         '<div class="status success">Settings saved successfully!</div>';
+                    loadSectionStatus();
                     setTimeout(() => {
                         document.getElementById('status').innerHTML = '';
                     }, 5000);
@@ -271,7 +293,11 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                     document.getElementById('udpPassthrough').checked = data.udpPassthrough || false;
                     document.getElementById('sensorFusion').checked = data.sensorFusion || false;
                     document.getElementById('pwmBrakeMode').checked = data.pwmBrakeMode || false;
-                    document.getElementById('softStartDuration').value = data.softStartDuration || 500;
+                    document.getElementById('pwmFilterAlpha').value = (data.pwmFilterAlpha !== undefined) ? data.pwmFilterAlpha : 90;
+                    document.getElementById('pwmFilterAlphaValue').textContent = (data.pwmFilterAlpha !== undefined) ? data.pwmFilterAlpha : 90;
+                    document.getElementById('pwmMinThresholdPct').value = (data.pwmMinThresholdPct !== undefined) ? data.pwmMinThresholdPct : 25;
+                    document.getElementById('pwmMinThresholdPctValue').textContent = (data.pwmMinThresholdPct !== undefined) ? data.pwmMinThresholdPct : 25;
+                    document.getElementById('softStartDuration').value = data.softStartDuration ?? 500;
                     document.getElementById('encoderType').value = data.encoderType || 1;
                     document.getElementById('serialRadioBaud').value = data.serialRadioBaud || 115200;
                     document.getElementById('pressureMode').value = data.jdPWMEnabled ? '1' : '0';
@@ -279,15 +305,104 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                     updateSensitivityValue(data.jdPWMSensitivity || 5);
                     toggleJDPWMSensitivity();
                     document.getElementById('buzzerVolume').value = (data.buzzerVolume !== undefined) ? data.buzzerVolume : 1;
+                    document.getElementById('sectionControlActive').checked = (data.sectionControlActive !== undefined) ? data.sectionControlActive : true;
                 })
                 .catch((error) => {
                     console.error('Error loading settings:', error);
                 });
         }
         
+        function setLiveState(el, on) {
+            if (!el) return;
+            el.className = on ? 'live-on' : 'live-off';
+        }
+
+        function renderSectionStatus(data) {
+            const hw = document.getElementById('scHwStatus');
+            if (hw) {
+                if (data.sectionOutputsAvailable) {
+                    hw.textContent = 'Section control hardware: detected (PCA9685 at 0x44).';
+                    hw.style.color = '#27ae60';
+                } else {
+                    hw.textContent = 'Section control hardware: NOT detected (PCA9685 at 0x44 missing) - outputs are not available on this board.';
+                    hw.style.color = '#c0392b';
+                }
+            }
+
+            const active = document.getElementById('scActiveStatus');
+            if (active) {
+                active.textContent = data.sectionControlActive ? 'Active' : (data.sectionControlSleepMode ? 'Off (sleep mode)' : 'Off');
+                setLiveState(active, !!data.sectionControlActive);
+            }
+
+            const right = document.getElementById('scTramRight');
+            if (right) {
+                let text = 'OFF';
+                if (data.tramRight) {
+                    if (!data.sectionOutputsAvailable) text = 'ON (no section hardware)';
+                    else if (!data.tramRightMapped) text = 'ON (not mapped to a section)';
+                    else if (!data.sectionControlActive) text = 'ON (output disabled)';
+                    else text = 'ON';
+                }
+                right.textContent = text;
+                setLiveState(right, !!data.tramRightEffective);
+            }
+
+            const left = document.getElementById('scTramLeft');
+            if (left) {
+                let text = 'OFF';
+                if (data.tramLeft) {
+                    if (!data.sectionOutputsAvailable) text = 'ON (no section hardware)';
+                    else if (!data.tramLeftMapped) text = 'ON (not mapped to a section)';
+                    else if (!data.sectionControlActive) text = 'ON (output disabled)';
+                    else text = 'ON';
+                }
+                left.textContent = text;
+                setLiveState(left, !!data.tramLeftEffective);
+            }
+
+            const danfoss = document.getElementById('scDanfoss');
+            if (danfoss) {
+                danfoss.textContent = data.danfossValve ? 'Yes (SEC5/SEC6 reserved)' : 'No';
+            }
+
+            const pinList = document.getElementById('scPinList');
+            if (pinList && Array.isArray(data.outputs)) {
+                let html = '';
+                data.outputs.forEach(function(o) {
+                    let name = o.name || 'Unassigned';
+                    if (data.danfossValve && o.slot >= 5) name += ' (Danfoss reserved)';
+                    const cls = (o.function === 19 || o.function === 20) ? 'pin-tram' : '';
+                    html += '<div class="status-item"><span>SEC' + o.slot + '</span><span class="' + cls + '">' + name + '</span></div>';
+                });
+                pinList.innerHTML = html;
+            }
+        }
+
+        function loadSectionStatus() {
+            fetch('/api/sectioncontrol/status')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'ok') renderSectionStatus(data);
+                })
+                .catch(error => console.error('Error loading section control status:', error));
+        }
+
+        function pollSectionStatus() {
+            fetch('/api/sectioncontrol/status')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'ok') renderSectionStatus(data);
+                })
+                .catch(() => {});
+        }
+
         window.onload = function() {
             loadSettings();
+            loadSectionStatus();
         };
+
+        setInterval(pollSectionStatus, 1000);
     </script>
 </head>
 <body>
@@ -320,7 +435,9 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                         <span class="toggle-slider"></span>
                     </label>
                 </div>
-                
+
+                <hr style="border: none; border-top: 2px solid #bbb; margin: 16px 0;">
+
                 <div class="toggle-container">
                     <div class="toggle-info">
                         <label for="sensorFusion" class="toggle-label">Enable Virtual WAS (VWAS)</label>
@@ -333,7 +450,9 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                         <span class="toggle-slider"></span>
                     </label>
                 </div>
-                
+
+                <hr style="border: none; border-top: 2px solid #bbb; margin: 16px 0;">
+
                 <div class="toggle-container">
                     <div class="toggle-info">
                         <label for="pwmBrakeMode" class="toggle-label">PWM Motor Brake Mode</label>
@@ -345,6 +464,24 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                         <input type="checkbox" id="pwmBrakeMode" name="pwmBrakeMode">
                         <span class="toggle-slider"></span>
                     </label>
+                </div>
+
+                <div class="form-group" style="margin-top: 15px;">
+                    <label for="pwmFilterAlpha">PWM Low-Pass Filter: <span id="pwmFilterAlphaValue">90</span>%</label>
+                    <input type="range" id="pwmFilterAlpha" name="pwmFilterAlpha" min="0" max="97" value="90"
+                           style="width: 100%;" oninput="document.getElementById('pwmFilterAlphaValue').textContent = this.value">
+                    <div class="help-text" style="margin-top: 5px;">
+                        Smoothing factor for PWM output. Higher = smoother but slower response (90% means 90% old + 10% new value per update). Range 0-97%.
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 15px;">
+                    <label for="pwmMinThresholdPct">PWM Min Threshold: <span id="pwmMinThresholdPctValue">25</span>% of MinPWM</label>
+                    <input type="range" id="pwmMinThresholdPct" name="pwmMinThresholdPct" min="0" max="100" value="25"
+                           style="width: 100%;" oninput="document.getElementById('pwmMinThresholdPctValue').textContent = this.value">
+                    <div class="help-text" style="margin-top: 5px;">
+                        Minimum filtered PWM magnitude required for output. If below this threshold (% of MinPWM), the motor is stopped. Prevents motor jitter from tiny PWM values.
+                    </div>
                 </div>
 
                 <div class="form-group" style="margin-top: 15px;">
@@ -385,6 +522,8 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                         Set the baud rate for the serial radio (XBee) used for RTK corrections. Some radios cannot easily change their baud rate, so match this setting to your radio's configuration.
                     </div>
                 </div>
+
+                <hr style="border: none; border-top: 2px solid #bbb; margin: 16px 0;">
 
                 <div class="form-group" style="margin-top: 15px;">
                     <label for="buzzerVolume">Buzzer Volume:</label>
@@ -454,8 +593,63 @@ const char TOUCH_FRIENDLY_DEVICE_SETTINGS_PAGE[] PROGMEM = R"rawliteral(
                         Used by the AgOpenGPS "Current Sensor" kickout. PWM motor drivers use the onboard current sensor. Keya motors use the current reported by the motor.
                     </div>
                 </div>
+                <hr style="border: none; border-top: 2px solid #bbb; margin: 16px 0;">
+
+                <div class="toggle-container" style="margin-top: 15px;">
+                    <div class="toggle-info">
+                        <label for="sectionControlActive" class="toggle-label">OnBoard Section Control Active</label>
+                        <div class="help-text">
+                            If enabled, onboard section control responds normally and drives section outputs.
+                        </div>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="sectionControlActive" name="sectionControlActive">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
             </div>
         </form>
+
+        <div class="card" id="sectionControlStatusCard">
+            <h2 style="color:#2c3e50; border-bottom:2px solid #ecf0f1; text-align:left;">Section Control Status (read-only)</h2>
+
+            <div class="help-text" id="scHwStatus" style="margin-bottom:8px;">Checking section control hardware...</div>
+
+            <div class="status-item">
+                <span>OnBoard Section Control</span>
+                <span id="scActiveStatus">-</span>
+            </div>
+            <div class="status-item">
+                <span>Tramline Right from AgOpenGPS (PGN 239 bit 0)</span>
+                <span id="scTramRight">-</span>
+            </div>
+            <div class="status-item">
+                <span>Tramline Left from AgOpenGPS (PGN 239 bit 1)</span>
+                <span id="scTramLeft">-</span>
+            </div>
+            <div class="status-item">
+                <span>Danfoss valve on SEC5/SEC6</span>
+                <span id="scDanfoss">-</span>
+            </div>
+
+            <div style="margin-top:12px; font-weight:600; color:#2c3e50;">AgOpenGPS pin assignment (PGN 236):</div>
+            <div class="pin-list" id="scPinList">
+                <div class="status-item"><span>SEC1</span><span>-</span></div>
+                <div class="status-item"><span>SEC2</span><span>-</span></div>
+                <div class="status-item"><span>SEC3</span><span>-</span></div>
+                <div class="status-item"><span>SEC4</span><span>-</span></div>
+                <div class="status-item"><span>SEC5</span><span>-</span></div>
+                <div class="status-item"><span>SEC6</span><span>-</span></div>
+            </div>
+
+            <div class="help-text" style="margin-top:10px;">
+                The mapping comes from AgOpenGPS: Config &rarr; Relay/Pin Config, <strong>Pin 1..6 = SEC1..SEC6</strong>.
+                For tramlines set e.g. Pin 5 = Tram Right and Pin 6 = Tram Left, then press Send (PGN 236).
+                Pins 7..24 are stored in EEPROM but have no output on the AiO board.
+                OnBoard Section Control off (sleep mode) disables sections and tramline outputs.
+            </div>
+        </div>
     </div>
 </body>
 </html>

@@ -5,6 +5,7 @@
 // Like most Arduino code, portions of this are based on other open source Arduino code with a compatiable license.
 
 #include "MachineProcessor.h"
+#include "BoardInventory.h"
 #include "HardwareManager.h"
 #include <Arduino.h>
 #include "PGNProcessor.h"
@@ -114,9 +115,15 @@ bool MachineProcessor::initialize() {
     machineState.lastPGN239Time = 0;
     
     // Initialize hardware
-    if (!initializeSectionOutputs()) {
-        LOG_ERROR(EventSource::MACHINE, "Failed to initialize section outputs!");
-        return false;
+    //
+    // Fehlt der PCA9685 auf 0x44 (nicht voll bestueckte Platine), ist das KEIN
+    // Grund, das ganze Modul zu verwerfen: die PGN-Handler werden trotzdem
+    // registriert, damit AgOpenGPS und die Web-UI keine Timeouts sehen.
+    // Ausgegeben wird dann nichts - updateMachineOutputs() steigt vorher aus.
+    sectionOutputsAvailable = initializeSectionOutputs();
+    if (!sectionOutputsAvailable) {
+        LOG_WARNING(EventSource::MACHINE,
+                    "Section outputs NOT available - machine module runs WITHOUT outputs");
     }
     
     // Register PGN handlers
@@ -260,13 +267,27 @@ bool MachineProcessor::initializeSectionOutputs() {
 }
 
 bool MachineProcessor::checkPCA9685() {
+    // Die Bestandsaufnahme (BoardInventory, einmal beim Start) ist die
+    // Wahrheit. Sie hat mit 2 ms Timeout geprobt; hier wuerde sonst der
+    // Teensyduino-Standard von 50 ms pro Adresse anfallen.
+    if (boardInventory.isProbed()) {
+        if (boardInventory.hasSectionDriver()) {
+            LOG_DEBUG(EventSource::MACHINE, "PCA9685 at 0x44 confirmed by board inventory");
+            return true;
+        }
+        LOG_WARNING(EventSource::MACHINE,
+                    "PCA9685 not found at 0x44 (board inventory) - this board has no section outputs");
+        return false;
+    }
+
+    // Fallback, falls die Bestandsaufnahme nicht gelaufen ist
     Wire.beginTransmission(0x44);
     uint8_t error = Wire.endTransmission();
     if (error == 0) {
         LOG_DEBUG(EventSource::MACHINE, "Found PCA9685 at 0x44");
         return true;
     }
-    LOG_ERROR(EventSource::MACHINE, "PCA9685 not found at 0x44!");
+    LOG_WARNING(EventSource::MACHINE, "PCA9685 not found at 0x44!");
     return false;
 }
 
@@ -370,9 +391,9 @@ void MachineProcessor::handleBroadcastPGN(uint8_t pgn, const uint8_t* data, size
         return;
     }
 
-    // Check if onboard section control should respond
+    // Respond only when onboard section control is active.
     if (!instance->isOnboardSectionControlActive()) {
-        // Sleep mode active - don't respond to hello or scan requests
+        // Inactive mode: do not reply to hello or scan requests.
         return;
     }
 
@@ -395,24 +416,50 @@ void MachineProcessor::handleBroadcastPGN(uint8_t pgn, const uint8_t* data, size
         
         uint8_t ip[4];
         configManager.getIPAddress(ip);
-        
-        uint8_t scanReply[] = {
-            0x80, 0x81,                    // Header
-            MACHINE_HELLO_REPLY,           // Source: Machine module (123)
-            0xCB,                          // PGN: 203 Scan reply
-            7,                             // Length
-            ip[0],
-            ip[1],
-            ip[2],
-            ip[3],
-            ip[0],        // Subnet (repeat IP)
-            ip[1],
-            ip[2],
-            0                              // CRC placeholder
-        };
-        
-        calculateAndSetCRC(scanReply, sizeof(scanReply));
-        sendUDPbytes(scanReply, sizeof(scanReply));
+        bool newFormat = PGNProcessor::instance ? PGNProcessor::instance->lastScanWasNewFormat : false;
+
+        if (!newFormat) {
+            // Classic 13-byte PGN 203 for old AgIO compatibility
+            uint8_t scanReply[] = {
+                0x80, 0x81,                    // Header
+                MACHINE_HELLO_REPLY,           // Source: Machine module (123)
+                0xCB,                          // PGN: 203 Scan reply
+                7,                             // Length
+                ip[0],
+                ip[1],
+                ip[2],
+                ip[3],
+                ip[0],        // Subnet (repeat IP)
+                ip[1],
+                ip[2],
+                0                              // CRC placeholder
+            };
+            calculateAndSetCRC(scanReply, sizeof(scanReply));
+            sendUDPbytes(scanReply, sizeof(scanReply));
+            // Also send extended so Bridge/PANDA module tables work with old AgIO
+        }
+        // Extended 149-byte PGN 203 (always sent)
+        {
+            uint8_t reply[149];
+            memset(reply, 0, sizeof(reply));
+            reply[0] = 0x80;
+            reply[1] = 0x81;
+            reply[2] = MACHINE_HELLO_REPLY;  // Source: Machine module (123)
+            reply[3] = 0xCB;                 // PGN 203
+            reply[4] = 143;                  // dataLen
+            reply[5] = ip[0];
+            reply[6] = ip[1];
+            reply[7] = ip[2];
+            reply[8] = ip[3];
+            // bytes 9-15: zeros already
+            strncpy((char*)&reply[16], configManager.getModuleShortname(),   11); reply[27]  = '\0';
+            strncpy((char*)&reply[28], configManager.getModuleLongname(),    19); reply[47]  = '\0';
+            strncpy((char*)&reply[48], configManager.getModuleDescription(), 99); reply[147] = '\0';
+            uint8_t crc = 0;
+            for (int i = 2; i <= 147; i++) crc += reply[i];
+            reply[148] = crc;
+            sendUDPbytes(reply, sizeof(reply));
+        }
         
     }
 }
@@ -592,6 +639,18 @@ void MachineProcessor::handlePGN236(uint8_t pgn, const uint8_t* data, size_t len
     
     // Save to EEPROM
     instance->savePinConfig();
+
+    // Ohne Section-Treiber wird die Zuordnung zwar gespeichert, aber nicht
+    // ausgegeben - der Guard in updateMachineOutputs() verhindert I2C-Zugriffe.
+    if (!instance->sectionOutputsAvailable) {
+        LOG_WARNING(EventSource::MACHINE,
+                    "PGN 236 stored, but no section driver on this board - pin mapping is not driven");
+    }
+
+    // Neue Zuordnung sofort anwenden. Bisher wurde sie erst beim naechsten
+    // Zustandswechsel in PGN 239 aktiv - z.B. "Pin 5 = Tramline Right" wirkte
+    // sonst erst, wenn sich irgendeine Section oder ein Tram-Bit aendert.
+    instance->updateMachineOutputs();
 }
 
 void MachineProcessor::handlePGN238(uint8_t pgn, const uint8_t* data, size_t len) {
@@ -676,9 +735,14 @@ void MachineProcessor::updateFunctionStates() {
     // Clear all function states first
     memset(machineState.functions, 0, sizeof(machineState.functions));
     
+    // Onboard-Section-Control aktiv? (Konfiguration UND Hardware). Sections
+    // und Tramline-Ausgaenge gehoeren zur Onboard-SC und muessen im Sleep-Mode
+    // bzw. ohne Section-Treiber aus bleiben. Hyd/Geo bleiben unabhaengig.
+    const bool onboardScActive = isOnboardSectionControlActive();
+
     // Map section states to functions 1-16
     for (int i = 0; i < 16; i++) {
-        machineState.functions[i + 1] = (machineState.sectionStates & (1 << i)) != 0;
+        machineState.functions[i + 1] = onboardScActive && ((machineState.sectionStates & (1 << i)) != 0);
     }
     
     // Map hydraulic states to functions 17-18
@@ -694,10 +758,12 @@ void MachineProcessor::updateFunctionStates() {
         machineState.functions[18] = false; // Hyd Down
     }
     
-    // Map tramline bits to functions 19-20
+    // Map tramline bits to functions 19-20 (Fahrgassen R/L)
     // tramline: bit0=right, bit1=left
-    machineState.functions[19] = (machineState.tramline & 0x01) != 0; // Tram Right
-    machineState.functions[20] = (machineState.tramline & 0x02) != 0; // Tram Left
+    // Wie die Sections sind auch die Tram-Ausgaenge Teil der Onboard-Section-
+    // Control: bei Sleep-Mode (OnBoard SC Active = aus) bleiben sie aus.
+    machineState.functions[19] = onboardScActive && ((machineState.tramline & 0x01) != 0); // Tram Right
+    machineState.functions[20] = onboardScActive && ((machineState.tramline & 0x02) != 0); // Tram Left
     
     // Map geo stop to function 21
     // geoStop: 0=inside boundary, 1=outside boundary
@@ -714,6 +780,13 @@ void MachineProcessor::updateFunctionStates() {
 }
 
 void MachineProcessor::updateMachineOutputs() {
+    // Ohne Section-Treiber gibt es nichts zu schreiben. Wichtig: ein
+    // I2C-Schreibzugriff auf einen nicht bestueckten Chip kostet jedes Mal den
+    // Wire-Timeout - im 100-Hz-Takt waere das ein Bremsklotz.
+    if (!sectionOutputsAvailable) {
+        return;
+    }
+
     // Phase 3: Full machine output control
     
     // Check EEPROM for Danfoss configuration (the golden source)
@@ -775,16 +848,28 @@ void MachineProcessor::updateMachineOutputs() {
 
 // Helper methods for clarity
 void MachineProcessor::setPinHigh(uint8_t pin) {
+    // Ohne Section-Treiber kein I2C-Schreibzugriff - siehe updateMachineOutputs()
+    if (!sectionOutputsAvailable) {
+        return;
+    }
     // For PCA9685: HIGH = no PWM, full ON
     getSectionOutputs().setPWM(pin, 4096, 0);
 }
 
 void MachineProcessor::setPinLow(uint8_t pin) {
+    // Ohne Section-Treiber kein I2C-Schreibzugriff
+    if (!sectionOutputsAvailable) {
+        return;
+    }
     // For PCA9685: LOW = no PWM, full OFF
     getSectionOutputs().setPWM(pin, 0, 4096);
 }
 
 void MachineProcessor::setPinPWM(uint8_t pin, uint16_t pwmValue) {
+    // Ohne Section-Treiber kein I2C-Schreibzugriff
+    if (!sectionOutputsAvailable) {
+        return;
+    }
     // For PCA9685: Set PWM value (0-4095)
     // pwmValue should be 0-4095 (12-bit resolution)
     // Use standard PWM mode: ON at 0, OFF at pwmValue
@@ -865,19 +950,19 @@ void MachineProcessor::loadMachineConfig() {
 }
 
 bool MachineProcessor::isOnboardSectionControlActive() const {
-    // Check if section control sleep mode is enabled
-    if (!configManager.getSectionControlSleepMode()) {
-        return true;  // Sleep mode disabled - always active
+    // Ohne Section-Treiber gibt es keine Onboard-Section-Control - auch dann
+    // nicht, wenn die Konfiguration sie einschaltet. Sonst wuerde die Firmware
+    // gegen einen nicht vorhandenen Chip arbeiten.
+    if (!sectionOutputsAvailable) {
+        return false;
     }
 
-    // Sleep mode enabled - check for external section control activity
-    // External SC is detected if we've recently received PGN 239 from a non-zero source
-    // This is a simple heuristic: if PGN 239 comes from external source, we sleep
-    // Note: This could be enhanced to track source IPs or have explicit wake/sleep commands
+    // Internal flag is stored as sleep mode.
+    if (!configManager.getSectionControlSleepMode()) {
+        return true;  // Sleep mode off -> onboard section control active.
+    }
 
-    // For now, sleep mode with this simple check:
-    // If sleep mode is enabled, we assume external SC may be active
-    // In practice, users would enable this setting when they have external SC
-    return false;  // Sleep when enabled (external SC assumed active)
+    // Current behavior: sleep mode on means onboard section control is inactive.
+    // Future enhancement could detect external SC activity dynamically.
+    return false;
 }
-

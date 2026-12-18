@@ -223,9 +223,78 @@ if (timer >= 0) {
 ## I2C Device Management
 
 ### Device Addresses
-- **0x44**: PCA9685 for sections
+- **0x20..0x27**: MCP23017 I/O expander
+- **0x44**: PCA9685 for sections (Section Control, and the Danfoss valve)
 - **0x70**: PCA9685 for LEDs
+- **0x48/0x49**: ADS1115 external ADC
 - **0x4A/0x4B**: BNO08x IMU
+
+### Board Inventory (startup probe)
+Not every board is fully populated. `BoardInventory`
+(`lib/aio_system/BoardInventory.{h,cpp}`) probes the known addresses **once**
+at startup, right after `i2cManager.initializeI2C()` and before any module that
+uses I2C.
+
+```cpp
+boardInventory.probe();                    // in setup()
+if (boardInventory.hasSectionDriver()) {   // true if PCA9685 answered on 0x44
+    ...
+}
+```
+
+**Why not a full bus scan:** `I2CManager::detectDevices()` scans 0x08..0x77 -
+112 addresses. With the Teensyduino default timeout of 50 ms per missing
+address that is up to 5.6 s, and a stuck bus can block. That is why it was
+disabled ("can hang with misbehaving devices"). `BoardInventory` pings only
+the 14 known addresses with a 2 ms timeout (~30 ms total) and restores the
+50 ms default afterwards.
+
+**What is NOT detectable:** the PWM motor driver (DRV8701 / Cytron MD30C /
+IBT-2). It is driven by PWM pins and an nFAULT pin and has no I2C connection.
+It therefore still comes from the configuration (PGN251 Byte 8) or from the
+Keya CAN heartbeat. Danfoss runs over 0x44 and is therefore covered by the
+section driver flag - but 0x44 cannot tell SC and Danfoss apart, that is a
+configuration decision.
+
+**Query at runtime:**
+
+```
+GET /api/hardware/inventory
+{"probed":true,"mcp23017":false,"pca9685Section":true,"pca9685Led":true,
+ "ads1115":false,"bno08x":true,"addressCount":3,"addresses":[68,74,112],
+ "probedAtMs":12345,"probeDurationUs":2871}
+```
+
+### Machine Outputs and Tramlines (PGN 236 / 239)
+The 6 section outputs on PCA9685 0x44 (`SEC1..SEC6`, pins `{0,1,4,5,10,9}`)
+are multi-function outputs. The function assignment comes from AgOpenGPS
+**PGN 236 (Relay/Pin Config)** and is stored in EEPROM (magic `0xAA55` at
+`MACHINE_CONFIG_ADDR + 50`):
+
+| AgOpenGPS Pin | AiO output | PCA9685 pin |
+|---|---|---|
+| Pin 1..6 | SEC1..SEC6 | 0, 1, 4, 5, 10, 9 |
+| Pin 7..24 | no physical output (stored only) | - |
+
+Available functions include `Section 1..16`, `Hyd Up` (17), `Hyd Down` (18),
+`Tram Right` (19), `Tram Left` (20), `Geo Stop` (21). The tramline state is
+sent by AgOpenGPS in **PGN 239 byte 8** (bit 0 = right, bit 1 = left) and maps
+to functions 19/20. Example: set Pin 5 = Tram Right and Pin 6 = Tram Left in
+AgOpenGPS and press Send (PGN 236 is also sent when a vehicle/tool profile is
+loaded).
+
+- After PGN 236 is received, `MachineProcessor::handlePGN236()` calls
+  `updateMachineOutputs()` immediately, so a new mapping takes effect without
+  waiting for the next state change.
+- Sections (1-16) and tramline outputs (19/20) are gated by
+  `isOnboardSectionControlActive()` (OnBoard Section Control Active / PCA9685
+  present). In sleep mode or without the section driver they stay off.
+- Without `pca9685Section` (BoardInventory), PGN 236 is stored but not driven;
+  no I2C access is attempted.
+- When Danfoss is configured, outputs SEC5/SEC6 are reserved for the valve.
+- Read-only web status: `GET /api/sectioncontrol/status` (hardware, current
+  PGN 236 mapping, live tram bits) and the "Section Control Status" card on
+  `/device`.
 
 ### Bus Management
 - 1MHz operation for reliability
@@ -255,6 +324,6 @@ Solution: Check connections, verify pull-up resistors
 ## Future Considerations
 
 - Dynamic pin remapping support
-- Hot-plug hardware detection
+- Periodic (runtime) hardware re-probe - startup probe only today
 - Extended processor support
 - GPIO expander integration

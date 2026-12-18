@@ -63,6 +63,13 @@ private:
         uint8_t pinFunction[MAX_PIN_CONFIG + 1];  // Index 0 not used
         bool configReceived;         // Track if config has been received
     } pinConfig;
+
+    // Bestandsaufnahme (BoardInventory): ist der PCA9685 auf 0x44 bestueckt?
+    // Wird in initializeSectionOutputs() gesetzt. Ist er false, laeuft das
+    // Modul weiter - die PGN-Handler bleiben registriert, damit AgOpenGPS und
+    // die Web-UI keine Timeouts sehen - aber es wird KEIN I2C-Schreibzugriff
+    // mehr auf einen nicht vorhandenen Chip gemacht.
+    bool sectionOutputsAvailable = false;
     
 public:
     static MachineProcessor* getInstance();
@@ -100,6 +107,19 @@ public:
 
     // Section control sleep mode detection
     bool isOnboardSectionControlActive() const;  // Returns true if onboard SC should respond
+
+    // Bestandsaufnahme: hat diese Platine ueberhaupt einen Section-Treiber?
+    bool hasSectionOutputs() const { return sectionOutputsAvailable; }
+
+    // Read-only Diagnose fuer /api/sectioncontrol/status:
+    // Tram-Bits aus PGN 239 Byte 8 (Bit0=rechts, Bit1=links) und die
+    // PGN-236-Pin-Zuordnung der physischen Ausgaenge 1..6 (SEC1..SEC6).
+    uint8_t getTramlineBits() const { return machineState.tramline; }
+    uint8_t getPinFunction(uint8_t outputNum) const {
+        return (outputNum >= 1 && outputNum <= MAX_MACHINE_OUTPUTS)
+                   ? pinConfig.pinFunction[outputNum]
+                   : 0;
+    }
 };
 
 extern MachineProcessor machineProcessor;

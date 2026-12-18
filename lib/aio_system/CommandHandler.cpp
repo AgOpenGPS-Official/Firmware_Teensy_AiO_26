@@ -57,9 +57,9 @@ void CommandHandler::handleCommand(char cmd) {
     EventConfig& config = loggerPtr->getConfig();
     
     switch (cmd) {
-        case '1':  // Toggle serial output
+        case '1':  // Toggle EventLogger serial output (LOG_* only)
             loggerPtr->enableSerial(!config.enableSerial);
-            Serial.printf("\r\nSerial logging %s\r\n", config.enableSerial ? "ENABLED" : "DISABLED");
+            Serial.printf("\r\nEventLogger serial output %s (LOG_* only)\r\n", config.enableSerial ? "ENABLED" : "DISABLED");
             break;
             
         case '2':  // Toggle UDP syslog
@@ -233,7 +233,7 @@ void CommandHandler::handleCommand(char cmd) {
 void CommandHandler::showMenu() {
     loggerPtr->printConfig();
     Serial.print("\r\n=== Firmware Controls ===");
-    Serial.print("\r\n1 - Toggle serial output");
+    Serial.print("\r\n1 - Toggle EventLogger serial output (LOG_* only)");
     Serial.print("\r\n2 - Toggle UDP syslog");
     Serial.print("\r\n3/4 - Decrease/Increase serial level");
     Serial.print("\r\n5/6 - Decrease/Increase UDP level");

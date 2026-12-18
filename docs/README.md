@@ -54,6 +54,11 @@ Welcome to the AiO v26 documentation. This folder contains comprehensive documen
    - Common issues and solutions
    - Performance metrics
 
+9. **[LOGGING_AND_DIAGNOSTICS.md](LOGGING_AND_DIAGNOSTICS.md)**
+   - EventLogger (`LOG_*`) vs. direct Serial outputs
+   - Log levels, rate limiting, serial menu and web configuration
+   - Build switches for raw logs (`AIO_HR_LOG`, `AIO_IMU_LOG`) and UBX debug
+
 ## Getting Started
 
 If you're new to AiO v26, we recommend reading the documentation in this order:
